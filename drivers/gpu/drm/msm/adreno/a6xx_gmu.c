@@ -64,7 +64,13 @@ static irqreturn_t a6xx_hfi_irq(int irq, void *data)
 	struct a6xx_gmu *gmu = data;
 	u32 status;
 
-	status = gmu_read(gmu, REG_A6XX_GMU_GMU2HOST_INTR_INFO);
+	/*
+	 * Only clear what this handler deals with: the HFI response (MSGQ) and
+	 * OOB ack bits are polled for, and clearing them here loses the GMU's
+	 * answer to whoever is waiting for it.
+	 */
+	status = gmu_read(gmu, REG_A6XX_GMU_GMU2HOST_INTR_INFO) &
+		 A6XX_GMU_GMU2HOST_INTR_INFO_CM3_FAULT;
 	gmu_write(gmu, REG_A6XX_GMU_GMU2HOST_INTR_CLR, status);
 
 	if (status & A6XX_GMU_GMU2HOST_INTR_INFO_CM3_FAULT) {
@@ -1341,6 +1347,9 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 	/* Set the bus quota to a reasonable value for boot */
 	a6xx_gmu_set_initial_bw(gpu, gmu);
 
+	/* The mask resets to 0 with the GMU: keep HFI replies off the irq line */
+	gmu_write(gmu, REG_A6XX_GMU_GMU2HOST_INTR_MASK, ~0);
+
 	/* Enable the GMU interrupt */
 	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_CLR, ~0);
 	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_MASK, ~A6XX_GMU_IRQ_MASK);
@@ -1360,6 +1369,18 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 		 */
 		status = GMU_COLD_BOOT;
 	}
+
+	/*
+	 * On the recovery path the CX power domain has been cycled, which can
+	 * clear the CM3's TCM even though the TCM-retention flag read above
+	 * still reports "retained". Taking the warm-boot path in that case
+	 * skips the firmware reload, so the CM3 boots from dead memory and
+	 * never acks the host OOB handshake, leaving the GPU stuck in a
+	 * hang -> recover -> hang loop. Force a cold boot (full firmware
+	 * reload and re-init) whenever we are recovering from a hang.
+	 */
+	if (a6xx_gpu->hung)
+		status = GMU_COLD_BOOT;
 
 	ret = a6xx_gmu_fw_start(gmu, status);
 	if (ret)
@@ -1839,6 +1860,56 @@ static int a6xx_gmu_rpmh_dep_votes_init(struct device *dev, u32 *votes,
 	return 0;
 }
 
+/* On Gen7 the second GX perf-table word can carry a dependent CX HLVL. */
+static int a6xx_gmu_gx_cx_votes_init(struct device *dev, struct a6xx_gmu *gmu)
+{
+	const __le16 *levels = NULL;
+	size_t bytes;
+	int i, j, count = 0;
+
+	for (i = 1; i < gmu->nr_gpu_freqs; i++) {
+		struct dev_pm_opp *opp;
+		struct device_node *np;
+		u32 corner;
+		int ret;
+
+		opp = dev_pm_opp_find_freq_exact(dev, gmu->gpu_freqs[i], true);
+		if (IS_ERR(opp))
+			return PTR_ERR(opp);
+		np = dev_pm_opp_get_of_node(opp);
+		dev_pm_opp_put(opp);
+		if (!of_property_present(np, "qcom,opp-cx-level")) {
+			of_node_put(np);
+			continue;
+		}
+		ret = of_property_read_u32(np, "qcom,opp-cx-level", &corner);
+		of_node_put(np);
+		if (ret)
+			return ret;
+		if (!levels) {
+			levels = cmd_db_read_aux_data("cx.lvl", &bytes);
+			if (IS_ERR(levels))
+				return PTR_ERR(levels);
+			if (!levels || !bytes || !IS_ALIGNED(bytes, sizeof(*levels)))
+				return -EINVAL;
+		}
+		for (j = 0; j < bytes / sizeof(*levels); j++)
+			if (le16_to_cpu(levels[j]) >= corner)
+				break;
+		if (j == bytes / sizeof(*levels))
+			return dev_err_probe(dev, -EINVAL, "unsupported GPU CX corner %u\n", corner);
+		gmu->gx_cx_votes[i] = j;
+		count++;
+	}
+
+	if (count && count != gmu->nr_gpu_freqs - 1)
+		return dev_err_probe(dev, -EINVAL, "incomplete GPU CX dependency table\n");
+
+	/* Entry zero is the power-off vote and is zero-initialized. */
+	gmu->has_gx_cx_votes = count != 0;
+	return 0;
+}
+
 /*
  * The GMU votes with the RPMh for itself and on behalf of the GPU but we need
  * to construct the list of votes on the CPU and send it over. Query the RPMh
@@ -1874,6 +1945,9 @@ static int a6xx_gmu_rpmh_votes_init(struct a6xx_gmu *gmu)
 	/* Build the CX votes */
 	ret |= a6xx_gmu_rpmh_arc_votes_init(gmu->dev, gmu->cx_arc_votes,
 		gmu->gmu_freqs, gmu->nr_gmu_freqs, "cx.lvl", "mx.lvl");
+
+	if (!ret && adreno_is_a730(adreno_gpu))
+		ret = a6xx_gmu_gx_cx_votes_init(&gpu->pdev->dev, gmu);
 
 	/* Build the interconnect votes */
 	if (info->bcms && gmu->nr_gpu_bws > 1)
