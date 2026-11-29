@@ -4098,6 +4098,19 @@ static int qmp_combo_com_init(struct qmp_combo *qmp, bool force)
 		break;
 	}
 
+	/*
+	 * Leave the DP PHY's reset under software control, de-asserted.  The
+	 * vendor's dp_catalog_ctrl_usb_reset() writes RESET_OVRD_CTRL = 0x0a --
+	 * both MUX bits set, neither reset asserted -- so both PHYs are
+	 * explicitly held out of reset by software.  Clearing the override
+	 * instead hands the DP and USB3 resets back to the hardware power state
+	 * machine; if that PSM keeps the DP block (and with it the AUX
+	 * transceiver) in reset, the AUX controller drives a request with
+	 * nothing on the wire and every DPCD read times out with -ETIMEDOUT.
+	 * Re-assert only the DP half so the working USB3 path is untouched.
+	 */
+	qphy_setbits(com, QPHY_V3_DP_COM_RESET_OVRD_CTRL, SW_DPPHY_RESET_MUX);
+
 	qphy_clrbits(com, QPHY_V3_DP_COM_SWI_CTRL, 0x03);
 	qphy_clrbits(com, QPHY_V3_DP_COM_SW_RESET, SW_RESET);
 
@@ -4149,6 +4162,21 @@ static int qmp_combo_dp_init(struct phy *phy)
 
 	cfg->dp_aux_init(qmp);
 
+	dev_dbg(qmp->dev,
+		 "dp_init: orient=%d pd_ctl=%#x mode=%#x bias=%#x aux=%#x/%#x/%#x aux_st=%#x com_ts=%#x com_ms=%#x com_ro=%#x com_pd=%#x\n",
+		 qmp->orientation,
+		 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_PD_CTL),
+		 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_MODE),
+		 readl(qmp->dp_serdes + cfg->regs[QPHY_COM_BIAS_EN_CLKBUFLR_EN]),
+		 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_AUX_CFG0),
+		 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_AUX_CFG1),
+		 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_AUX_CFG2),
+		 readl(qmp->dp_dp_phy + QSERDES_V4_DP_PHY_AUX_INTERRUPT_STATUS),
+		 readl(qmp->com + QPHY_V3_DP_COM_TYPEC_CTRL),
+		 readl(qmp->com + QPHY_V3_DP_COM_PHY_MODE_CTRL),
+		 readl(qmp->com + QPHY_V3_DP_COM_RESET_OVRD_CTRL),
+		 readl(qmp->com + QPHY_V3_DP_COM_POWER_DOWN_CTRL));
+
 	qmp->dp_init_count++;
 
 out_unlock:
@@ -4177,10 +4205,13 @@ static int qmp_combo_dp_power_on(struct phy *phy)
 	const struct qmp_phy_cfg *cfg = qmp->cfg;
 	void __iomem *tx = qmp->dp_tx;
 	void __iomem *tx2 = qmp->dp_tx2;
+	int serdes_ret, cfg_ret = 0;
 
 	mutex_lock(&qmp->phy_mutex);
 
-	qmp_combo_dp_serdes_init(qmp);
+	serdes_ret = qmp_combo_dp_serdes_init(qmp);
+	if (serdes_ret)
+		goto out_unlock;
 
 	qmp_configure_lane(qmp->dev, tx, cfg->dp_tx_tbl, cfg->dp_tx_tbl_num, 1);
 	qmp_configure_lane(qmp->dev, tx2, cfg->dp_tx_tbl, cfg->dp_tx_tbl_num, 2);
@@ -4189,13 +4220,29 @@ static int qmp_combo_dp_power_on(struct phy *phy)
 	cfg->configure_dp_tx(qmp);
 
 	/* Configure link rate, swing, etc. */
-	cfg->configure_dp_phy(qmp);
+	cfg_ret = cfg->configure_dp_phy(qmp);
+
+out_unlock:
+	if (serdes_ret || cfg_ret)
+		writel(DP_PHY_PD_CTL_PSR_PWRDN, qmp->dp_dp_phy + QSERDES_DP_PHY_PD_CTL);
 
 	qmp->dp_powered_on = true;
 
 	mutex_unlock(&qmp->phy_mutex);
 
-	return 0;
+	dev_dbg(qmp->dev,
+		 "dp_power_on: serdes_ret=%d cfg_ret=%d com_mode=%#x pll_bias=%#x c_ready=%#x cmn=%#x pd_ctl=%#x cfg=%#x mode=%#x status=%#x\n",
+		 serdes_ret, cfg_ret,
+		 readl(qmp->com + QPHY_V3_DP_COM_PHY_MODE_CTRL),
+		 readl(qmp->dp_serdes + cfg->regs[QPHY_COM_BIAS_EN_CLKBUFLR_EN]),
+		 readl(qmp->dp_serdes + cfg->regs[QPHY_COM_C_READY_STATUS]),
+		 readl(qmp->dp_serdes + cfg->regs[QPHY_COM_CMN_STATUS]),
+		 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_PD_CTL),
+		 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_CFG),
+		 readl(qmp->dp_dp_phy + QSERDES_DP_PHY_MODE),
+		 readl(qmp->dp_dp_phy + cfg->regs[QPHY_DP_PHY_STATUS]));
+
+	return serdes_ret ?: cfg_ret;
 }
 
 static int qmp_combo_dp_power_off(struct phy *phy)
@@ -4228,6 +4275,9 @@ static int qmp_combo_usb_power_on(struct phy *phy)
 	void __iomem *status;
 	unsigned int val;
 	int ret;
+
+	/* The common block can stay initialized while USB PCS is powered off. */
+	qphy_setbits(pcs, cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL], SW_PWRDN);
 
 	qmp_configure(qmp->dev, serdes, cfg->serdes_tbl, cfg->serdes_tbl_num);
 
@@ -4781,6 +4831,9 @@ static int qmp_combo_typec_switch_set(struct typec_switch_dev *sw,
 
 	if (orientation == qmp->orientation || orientation == TYPEC_ORIENTATION_NONE)
 		return 0;
+
+	dev_dbg(qmp->dev, "typec orientation: %d -> %d\n",
+		 qmp->orientation, orientation);
 
 	mutex_lock(&qmp->phy_mutex);
 	qmp->orientation = orientation;
