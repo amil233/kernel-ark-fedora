@@ -68,6 +68,9 @@ struct sc8280xp_dai_data {
 	unsigned int id;
 	unsigned int mclk_rate;
 	bool codec_sysclk_set;
+	bool codec_component_sysclk;
+	unsigned int codec_dai_fmt;
+	bool codec_tdm_slot_each;
 	bool mi2s_mclk_enable;
 	bool mi2s_bclk_enable;
 	enum sc8280xp_jack_setup jack_setup;
@@ -151,6 +154,7 @@ static int sc8280xp_tdm_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_dai *codec_dai;
 	struct qcom_snd_tdm_slot_cfg cpu_cfg;
 	struct qcom_snd_tdm_slot_cfg codec_cfg;
+	unsigned int codec_fmt = data->priv->codec_dai_fmt;
 	bool codec_sysclk_set = data->priv->codec_sysclk_set;
 	bool mi2s_bclk_enable = data->priv->mi2s_bclk_enable;
 	int bclk_freq;
@@ -161,6 +165,8 @@ static int sc8280xp_tdm_hw_params(struct snd_pcm_substream *substream,
 	if (dai_data) {
 		codec_sysclk_set = dai_data->codec_sysclk_set;
 		mi2s_bclk_enable = dai_data->mi2s_bclk_enable;
+		if (dai_data->codec_dai_fmt)
+			codec_fmt = dai_data->codec_dai_fmt;
 	}
 
 	ret = qcom_snd_get_dai_tdm_slots(rtd, &cpu_cfg, &codec_cfg);
@@ -174,10 +180,9 @@ static int sc8280xp_tdm_hw_params(struct snd_pcm_substream *substream,
 	if (ret && ret != -ENOTSUPP)
 		return ret;
 
-	if (data->priv->codec_dai_fmt) {
+	if (codec_fmt) {
 		for_each_rtd_codec_dais(rtd, i, codec_dai) {
-			ret = snd_soc_dai_set_fmt(codec_dai,
-						  data->priv->codec_dai_fmt);
+			ret = snd_soc_dai_set_fmt(codec_dai, codec_fmt);
 			if (ret && ret != -ENOTSUPP)
 				return ret;
 		}
@@ -186,6 +191,23 @@ static int sc8280xp_tdm_hw_params(struct snd_pcm_substream *substream,
 	ret = qcom_snd_apply_dai_tdm_slots_cfg(rtd, &cpu_cfg, &codec_cfg);
 	if (ret)
 		return ret;
+
+	/*
+	 * One codec per slot.  Amplifiers on a TDM bus each decode a single
+	 * slot, and the link lists them in frame order, so codec N takes slot
+	 * N; the shared codec_cfg above only restores the ASP defaults.
+	 */
+	if (dai_data && dai_data->codec_tdm_slot_each) {
+		for_each_rtd_codec_dais(rtd, i, codec_dai) {
+			if (i >= (int)cpu_cfg.slots)
+				break;
+			ret = snd_soc_dai_set_tdm_slot(codec_dai, 0, BIT(i),
+						       cpu_cfg.slots,
+						       cpu_cfg.slot_width);
+			if (ret && ret != -ENOTSUPP)
+				return ret;
+		}
+	}
 
 	bclk_freq = snd_soc_tdm_params_to_bclk(params, cpu_cfg.slot_width, cpu_cfg.slots, 1);
 	if (bclk_freq <= 0)
@@ -206,7 +228,18 @@ static int sc8280xp_tdm_hw_params(struct snd_pcm_substream *substream,
 			ret = snd_soc_dai_set_sysclk(codec_dai, 0, bclk_freq,
 						     SND_SOC_CLOCK_IN);
 			if (ret && ret != -ENOTSUPP) {
-				dev_err(rtd->dev, "%s: failed to set codec sysclk on %s: %d\n",
+				dev_err(rtd->dev, "%s: failed to set codec dai sysclk on %s: %d\n",
+					__func__, codec_dai->name, ret);
+				return ret;
+			}
+
+			if (!dai_data || !dai_data->codec_component_sysclk)
+				continue;
+
+			ret = snd_soc_component_set_sysclk(codec_dai->component, 0, 0,
+							   bclk_freq, SND_SOC_CLOCK_IN);
+			if (ret && ret != -ENOTSUPP) {
+				dev_err(rtd->dev, "%s: failed to set codec component sysclk on %s: %d\n",
 					__func__, codec_dai->name, ret);
 				return ret;
 			}
@@ -313,6 +346,7 @@ static int sc8280xp_snd_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
 	const struct sc8280xp_dai_data *dai_data;
+	unsigned int codec_fmt = data->priv->codec_dai_fmt;
 	bool codec_sysclk_set = data->priv->codec_sysclk_set;
 	bool mi2s_mclk_enable = data->priv->mi2s_mclk_enable;
 	bool mi2s_bclk_enable = data->priv->mi2s_bclk_enable;
@@ -328,6 +362,8 @@ static int sc8280xp_snd_hw_params(struct snd_pcm_substream *substream,
 		mi2s_bclk_enable = dai_data->mi2s_bclk_enable;
 		if (dai_data->mclk_rate)
 			mclk_freq = dai_data->mclk_rate;
+		if (dai_data->codec_dai_fmt)
+			codec_fmt = dai_data->codec_dai_fmt;
 	}
 
 	switch (cpu_dai->id) {
@@ -340,9 +376,8 @@ static int sc8280xp_snd_hw_params(struct snd_pcm_substream *substream,
 		if (ret && ret != -ENOTSUPP)
 			return ret;
 
-		if (data->priv->codec_dai_fmt) {
-			ret = snd_soc_dai_set_fmt(codec_dai,
-						  data->priv->codec_dai_fmt);
+		if (codec_fmt) {
+			ret = snd_soc_dai_set_fmt(codec_dai, codec_fmt);
 			if (ret && ret != -ENOTSUPP)
 				return ret;
 		}
@@ -607,6 +642,24 @@ static const struct qcom_snd_soc_common sm8450_priv_data = {
 	.codec_dai_fmt = SND_SOC_DAIFMT_BC_FC |
 			 SND_SOC_DAIFMT_NB_NF |
 			 SND_SOC_DAIFMT_I2S,
+	/*
+	 * The Xiaomi tablets put the CS35L41 speaker group on the tertiary
+	 * TDM backend: DSP_A framing, one slot per amplifier in frame order,
+	 * and the codec PLL fed from the TDM bit clock.  Boards without a
+	 * tertiary TDM backend are not affected by the entry.
+	 */
+	SC8280XP_DAI_DATA({
+		.id = TERTIARY_TDM_RX_0,
+		.mi2s_mclk_enable = true,
+		.mi2s_bclk_enable = true,
+		.codec_sysclk_set = true,
+		.codec_component_sysclk = true,
+		.codec_tdm_slot_each = true,
+		.codec_dai_fmt = SND_SOC_DAIFMT_CBC_CFC |
+				 SND_SOC_DAIFMT_NB_NF |
+				 SND_SOC_DAIFMT_DSP_A,
+		.jack_setup = SC8280XP_JACK_SETUP_WCD,
+	}),
 };
 
 static const struct qcom_snd_soc_common sm8475_priv_data = {
@@ -627,6 +680,24 @@ static const struct qcom_snd_soc_common sm8550_priv_data = {
 	.codec_dai_fmt = SND_SOC_DAIFMT_BC_FC |
 			 SND_SOC_DAIFMT_NB_NF |
 			 SND_SOC_DAIFMT_I2S,
+	/*
+	 * The Xiaomi tablets put the CS35L41 speaker group on the tertiary
+	 * TDM backend: DSP_A framing, one slot per amplifier in frame order,
+	 * and the codec PLL fed from the TDM bit clock.  Boards without a
+	 * tertiary TDM backend are not affected by the entry.
+	 */
+	SC8280XP_DAI_DATA({
+		.id = TERTIARY_TDM_RX_0,
+		.mi2s_mclk_enable = true,
+		.mi2s_bclk_enable = true,
+		.codec_sysclk_set = true,
+		.codec_component_sysclk = true,
+		.codec_tdm_slot_each = true,
+		.codec_dai_fmt = SND_SOC_DAIFMT_CBC_CFC |
+				 SND_SOC_DAIFMT_NB_NF |
+				 SND_SOC_DAIFMT_DSP_A,
+		.jack_setup = SC8280XP_JACK_SETUP_WCD,
+	}),
 };
 
 static const struct qcom_snd_soc_common sm8650_priv_data = {
@@ -640,6 +711,24 @@ static const struct qcom_snd_soc_common sm8650_priv_data = {
 	.codec_dai_fmt = SND_SOC_DAIFMT_BC_FC |
 			 SND_SOC_DAIFMT_NB_NF |
 			 SND_SOC_DAIFMT_I2S,
+	/*
+	 * The Xiaomi tablets put the CS35L41 speaker group on the tertiary
+	 * TDM backend: DSP_A framing, one slot per amplifier in frame order,
+	 * and the codec PLL fed from the TDM bit clock.  Boards without a
+	 * tertiary TDM backend are not affected by the entry.
+	 */
+	SC8280XP_DAI_DATA({
+		.id = TERTIARY_TDM_RX_0,
+		.mi2s_mclk_enable = true,
+		.mi2s_bclk_enable = true,
+		.codec_sysclk_set = true,
+		.codec_component_sysclk = true,
+		.codec_tdm_slot_each = true,
+		.codec_dai_fmt = SND_SOC_DAIFMT_CBC_CFC |
+				 SND_SOC_DAIFMT_NB_NF |
+				 SND_SOC_DAIFMT_DSP_A,
+		.jack_setup = SC8280XP_JACK_SETUP_WCD,
+	}),
 };
 
 static const struct qcom_snd_soc_common sm8750_priv_data = {
