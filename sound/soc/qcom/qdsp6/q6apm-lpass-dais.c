@@ -254,6 +254,15 @@ static int q6apm_lpass_dai_prepare(struct snd_pcm_substream *substream, struct s
 	}
 
 	cfg->direction = substream->stream;
+	/*
+	 * Bring-up aid: the TDM guard and the DSP both reject a tuple that
+	 * does not match the board DTS, and without this line the journal
+	 * only says "-22".  Demote to dev_dbg once audio is verified.
+	 */
+	dev_info(dai->dev,
+		 "tdm: dai %d prepare: rate %u width %u ch %u mask %#x slots %u slot_width %u\n",
+		 dai->id, cfg->sample_rate, cfg->bit_width, cfg->num_channels,
+		 cfg->slot_mask, cfg->nslots_per_frame, cfg->slot_width);
 	rc = q6apm_graph_media_format_pcm(dai_data->graph[dai->id], cfg);
 	if (rc) {
 		dev_err(dai->dev, "Failed to set media format %d\n", rc);
@@ -366,6 +375,9 @@ static int q6tdm_set_tdm_slot(struct snd_soc_dai *dai,
 	struct q6apm_lpass_dai_data *dai_data = dev_get_drvdata(dai->dev);
 	struct audioreach_module_config *cfg = &dai_data->module_config[dai->id];
 	unsigned int cap_mask, slot_mask;
+
+	dev_info(dai->dev, "tdm: dai %d slot cfg: tx %#x rx %#x slots %d width %d\n",
+		 dai->id, tx_mask, rx_mask, slots, slot_width);
 
 	if (slot_width != 16 && slot_width != 32) {
 		dev_err(dai->dev, "%s: invalid slot_width %d\n", __func__, slot_width);

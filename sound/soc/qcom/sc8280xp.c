@@ -173,6 +173,11 @@ static int sc8280xp_tdm_hw_params(struct snd_pcm_substream *substream,
 	if (ret)
 		return ret == -ENOENT ? 0 : ret;
 
+	dev_info(rtd->dev,
+		 "tdm: hw_params: slots %u width %u cpu_tx %#x cpu_rx %#x codec_tx %#x codec_rx %#x\n",
+		 cpu_cfg.slots, cpu_cfg.slot_width, cpu_cfg.tx_mask,
+		 cpu_cfg.rx_mask, codec_cfg.tx_mask, codec_cfg.rx_mask);
+
 	if (!cpu_cfg.slots)
 		return 0;
 
@@ -210,6 +215,8 @@ static int sc8280xp_tdm_hw_params(struct snd_pcm_substream *substream,
 	}
 
 	bclk_freq = snd_soc_tdm_params_to_bclk(params, cpu_cfg.slot_width, cpu_cfg.slots, 1);
+	dev_info(rtd->dev, "tdm: hw_params: bclk %d mi2s_bclk %d codec_sysclk %d\n",
+		 bclk_freq, mi2s_bclk_enable, codec_sysclk_set);
 	if (bclk_freq <= 0)
 		return -EINVAL;
 

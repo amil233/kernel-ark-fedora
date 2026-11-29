@@ -1117,11 +1117,19 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	void *p;
 	int rc;
 
-	/* Refuse every tuple except the exact muted speaker wire format. */
+	/*
+	 * Refuse every tuple except the exact speaker wire format the board
+	 * DTS and the topology describe.
+	 */
 	if (cfg->sample_rate != 48000 || cfg->bit_width != 24 ||
 	    cfg->num_channels != 4 || cfg->slot_mask != 0x0f ||
-	    cfg->nslots_per_frame != 4 || cfg->slot_width != 32)
+	    cfg->nslots_per_frame != 4 || cfg->slot_width != 32) {
+		dev_err(graph->apm->dev,
+			"tdm: refusing rate %u width %u ch %u mask %#x slots %u slot_width %u\n",
+			cfg->sample_rate, cfg->bit_width, cfg->num_channels,
+			cfg->slot_mask, cfg->nslots_per_frame, cfg->slot_width);
 		return -EINVAL;
+	}
 
 	pkt = audioreach_alloc_apm_cmd_pkt(payload_size, APM_CMD_SET_CFG, 0);
 	if (IS_ERR(pkt))
@@ -1133,16 +1141,23 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	param_data->module_instance_id = module->instance_id;
 	param_data->param_id = PARAM_ID_TDM_INTF_CFG;
 	param_data->param_size = sizeof(intf_cfg->cfg);
-	intf_cfg->cfg.lpaif_type = 0;
-	intf_cfg->cfg.intf_idx = 2;
-	intf_cfg->cfg.sync_src = 1;
-	intf_cfg->cfg.ctrl_data_out_enable = 1;
-	intf_cfg->cfg.slot_mask = 0x0f;
-	intf_cfg->cfg.nslots_per_frame = 4;
-	intf_cfg->cfg.slot_width = 32;
-	intf_cfg->cfg.sync_mode = 0;
-	intf_cfg->cfg.ctrl_invert_sync_pulse = 0;
-	intf_cfg->cfg.ctrl_sync_data_delay = 1;
+	/*
+	 * Every interface field comes from the module the topology parsed;
+	 * only the wire format the DAI was opened with is taken from cfg.
+	 * Hardcoding these is what made the DSP reject the configuration:
+	 * the graph is authored with intf idx 3, long-sync framing, an
+	 * inverted sync pulse and lane mask 1.
+	 */
+	intf_cfg->cfg.lpaif_type = module->hw_interface_type;
+	intf_cfg->cfg.intf_idx = (u16)module->hw_interface_idx;
+	intf_cfg->cfg.sync_src = module->sync_src;
+	intf_cfg->cfg.ctrl_data_out_enable = module->ctrl_data_out_enable;
+	intf_cfg->cfg.slot_mask = cfg->slot_mask;
+	intf_cfg->cfg.nslots_per_frame = (u16)cfg->nslots_per_frame;
+	intf_cfg->cfg.slot_width = (u16)cfg->slot_width;
+	intf_cfg->cfg.sync_mode = module->sync_mode;
+	intf_cfg->cfg.ctrl_invert_sync_pulse = module->ctrl_invert_sync_pulse;
+	intf_cfg->cfg.ctrl_sync_data_delay = module->ctrl_sync_data_delay;
 
 	p += intf_sz;
 	hw_cfg = p;
@@ -1150,10 +1165,10 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	param_data->module_instance_id = module->instance_id;
 	param_data->param_id = PARAM_ID_HW_EP_MF_CFG;
 	param_data->param_size = sizeof(hw_cfg->mf);
-	hw_cfg->mf.sample_rate = 48000;
-	hw_cfg->mf.bit_width = 24;
-	hw_cfg->mf.num_channels = 4;
-	hw_cfg->mf.data_format = DATA_FORMAT_FIXED_POINT;
+	hw_cfg->mf.sample_rate = cfg->sample_rate;
+	hw_cfg->mf.bit_width = cfg->bit_width;
+	hw_cfg->mf.num_channels = cfg->num_channels;
+	hw_cfg->mf.data_format = module->data_format;
 
 	p += ep_sz;
 	fs_cfg = p;
@@ -1169,7 +1184,7 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	param_data->module_instance_id = module->instance_id;
 	param_data->param_id = PARAM_ID_TDM_LANE_CFG;
 	param_data->param_size = sizeof(lane_cfg->cfg);
-	lane_cfg->cfg.lane_mask = 2;
+	lane_cfg->cfg.lane_mask = module->active_lane_mask;
 
 	p += lane_sz;
 	clk_cfg = p;

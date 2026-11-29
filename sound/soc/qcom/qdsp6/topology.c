@@ -925,7 +925,17 @@ static int audioreach_widget_load_buffer(struct snd_soc_component *component,
 		audioreach_widget_i2s_module_load(mod, mod_array);
 		break;
 	case MODULE_ID_TDM_SINK:
-		/* The legacy endpoint only consumes the common module tokens. */
+		/*
+		 * The legacy TDM endpoint carries the same interface tokens as
+		 * the Audio-IF module: the topology is written with the
+		 * Audio-IF macros and the builder only rewrites the module id
+		 * (tools/build-liuqin-audio-topology.sh).  Parse them here as
+		 * well, so audioreach_tdm_set_media_format() sends the values
+		 * the graph was authored with instead of its own defaults.
+		 */
+		ret = audioreach_widget_audio_if_module_load(mod, mod_array);
+		if (ret)
+			return ret;
 		break;
 	case MODULE_ID_AUDIO_IF_SINK:
 	case MODULE_ID_AUDIO_IF_SOURCE:
