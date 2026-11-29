@@ -81,6 +81,11 @@ jobs:
           cp kernel-aarch64-fedora.config "$out/.config"
           cd "$kernel"
           rm -f "$kernel/redhat/configs"/kernel-*.config
+          # 设备裁剪：把参考设备内核没有启用的驱动模块全部关掉，只保留
+          # Fedora 用户态和 liuqin 硬件需要的部分。文件由
+          # redhat/configs/liuqin-trim.py 生成，-Q 是关掉逐项重定义告警。
+          sh scripts/kconfig/merge_config.sh -m -Q -O "$out" \
+            "$out/.config" "$kernel/redhat/configs/liuqin-trim.config"
           make -C "$kernel" O="$out" ARCH=arm64 RUSTC="$RUSTC_BIN" olddefconfig
           # 工具链不完整时 olddefconfig 会悄悄关掉 RUST；这个目标会把缺什么
           # 打到日志里，比只看到断言失败好查。
