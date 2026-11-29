@@ -22,6 +22,14 @@ Applied on `liuqin-fedora` on top of the config-layer commit, in this order:
 - The GPU clock controller was missing from Fedora's arm64 config
   (`SM_GPUCC_8450 is not set`), so the Adreno device could not get its
   clocks.  Enabling `SM_GPUCC_8450` and `SM_VIDEOCC_8450` is its own commit.
+- E2 (the AIF MI2S/TDM ranges) was reverted: the AIF port ids are a 7.4
+  addition with their own enum and DAI support, and 7.3.6 does not have
+  them.  Liuqin uses the legacy TERTIARY_TDM_RX_0 port anyway.
+- E1 needs the generic headset jack helpers from 7.4 (`7f8dd07370f8`), so
+  that commit is backported ahead of it.
+- Two Cc:stable GPU fixes from mainline after 7.4-rc4 are carried while
+  waiting for 7.3.7: the GMU shutdown idle check (`575c09d24b6b`) and the
+  devfreq idle-time stamp (`393dc23e4104`).
 
 A19 is resolved by the DTS PHY compatible, and the panel driver is folded
 onto the upstream NT36532 driver (see B13).  What remains is the integration
