@@ -1,0 +1,117 @@
+Liuqin branch rebase notes
+==========================
+
+This file is ours; Fedora's own rebase notes live in redhat/rebase-notes.txt
+and are left untouched.
+
+liuqin-fedora is an orphan snapshot of cki-project/kernel-ark's fedora-7.3
+branch.  It deliberately carries no kernel-ark history, so a "rebase" is not
+git rebase: take a new snapshot of the fedora-7.3 tree, re-apply the device
+changes below, and force-push the orphan branch.
+
+Base
+----
+
+  repository  https://gitlab.com/cki-project/kernel-ark.git
+  branch      fedora-7.3
+  tag         kernel-7.3.6-0
+  commit      501d0fa87431fcd4d9bda0240bd03905a217145d
+  marker      redhat/marker = v7.3.6
+
+The snapshot commit d4721a221796 has exactly that tree:
+
+  git diff --stat 501d0fa87431 d4721a221796    # must be empty
+
+Our changes on top (17 files at the time of writing, including this one)
+------------------------------------------------------------------------
+
+1. CI and repository plumbing
+
+   .github/workflows/liuqin.yml   build the Fedora aarch64 kernel and upload
+                                  Image, modules and the dtb
+   .gitignore                     un-ignore .github (upstream ignores all .*)
+
+2. Device tree
+
+   arch/arm64/boot/dts/qcom/sm8475.dtsi               new, from the mainline
+                                                      liuqin tree
+   arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dts  new, liuqin board
+   arch/arm64/boot/dts/qcom/sm8450.dtsi               device-only additions:
+       iris video-codec node
+       mdss clock-names
+       UART20 CTS/RTS pin states
+       RPMH LOW_SVS_L2 level (renumbers the following oppN nodes)
+   arch/arm64/boot/dts/qcom/Makefile                  build the liuqin dtb
+
+   Provenance: linux-sm8450-liuqin, branch liuqin-7.3-fedora.
+   Upstream v7.3 -> v7.3.6 did not change sm8450.dtsi, so the sm8450 delta
+   is device-only.  If a future Fedora base gains the same hunks, drop ours.
+
+3. Boot configuration (kernel-ark custom overrides)
+
+   redhat/configs/custom-overrides/generic/arm/aarch64/
+
+     SCSI_UFSHCD, SCSI_UFSHCD_PLATFORM, SCSI_UFS_QCOM   =y
+     PHY_QCOM_QMP, PHY_QCOM_QMP_UFS                     =y
+     SM_GCC_8450                                        =y
+     INTERCONNECT_QCOM_SM8450                           =y
+     PINCTRL_SM8450                                     =y
+     RPMB                                               not set
+     README.liuqin                                      why
+
+   Reason: Fedora builds the SM8450 storage path as modules, but the stage-1
+   initramfs that mounts the persistent root has no module tree.  UFS has to
+   be built in.
+
+   RPMB must be off: SCSI_UFSHCD depends on "RPMB || !RPMB", and RPMB=m caps
+   the UFS core at m.  The CI assertion in .github/workflows/liuqin.yml caught
+   this on the first attempt.
+
+   Everything else stays at Fedora's setting: display, Wi-Fi, Bluetooth,
+   audio, touch, sensors and GPU remain modules loaded from the root.
+
+Deliberately not carried
+------------------------
+
+The mainline/Ubuntu firstboot fragment and the old boot arguments are not
+copied.  They assumed a RAM-only root with no module tree, and included
+Ubuntu/GNOME-only options (overlayfs, squashfs, snap, AppArmor) plus
+arguments that do not exist in this tree (earlycon=simplefb, console=drm_log,
+the simplefb initcall blacklist, qcom_q6v5_pas.slpi_auto_boot).  The Fedora
+line mounts a persistent root and loads modules from it.
+
+Known gaps
+----------
+
+Drivers that still live only in the mainline liuqin tree:
+
+  - panel-novatek-nt36532 (display panel)
+  - drivers/input/touchscreen/nt36523 (touchscreen)
+  - hid-nanosic / wn8030 (magnetic keyboard)
+  - SM_GPUCC_8450 / SM_CAMCC_8450 configuration and their consumers
+
+Until these are ported, the Fedora kernel can mount its root, but the panel,
+touch and keyboard will not work.
+
+Rebase checklist
+----------------
+
+ 1. git fetch origin fedora-7.3; note the new tag (kernel-<version>-0) and
+    commit, and check redhat/marker.
+ 2. Create a new orphan snapshot from that tree (git checkout --orphan plus
+    one commit), keeping no kernel-ark history.
+ 3. Re-apply: .gitignore whitelist, .github/workflows/liuqin.yml, the DTS
+    files, the sm8450 hunks (drop any hunk already upstream), the
+    custom-overrides and README.liuqin.
+ 4. Rebuild the config and confirm SCSI_UFSHCD stays =y:
+
+      cd redhat/configs
+      ARCH_MACH=aarch64 RHJOBS=4 ENABLE_WERROR= ./build_configs.sh kernel fedora
+      grep -E '^CONFIG_SCSI_UFSHCD=|^CONFIG_RPMB=' kernel-aarch64-fedora.config
+
+    If Fedora changes RPMB or the UFS stack, adjust the override.
+ 5. Compare the delta with the file list above:
+
+      git diff --stat <new base> HEAD
+
+ 6. Update this file: base commit/tag and any new device changes.
