@@ -622,6 +622,8 @@ patternProperties:
     description: FocalTech Systems Co.,Ltd
   "^focuslcds,.*":
     description: Focus Display Solutions, Inc.
+  "^fpc,.*":
+    description: Fingerprint Cards AB
   "^forlinx,.*":
     description: Baoding Forlinx Embedded Technology Co., Ltd.
   "^foursemi,.*":
