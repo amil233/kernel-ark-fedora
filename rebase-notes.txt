@@ -127,11 +127,22 @@ Deliberately not carried
 The mainline/Ubuntu firstboot fragment and the old boot arguments are not
 copied.  They assumed a RAM-only root with no module tree, and included
 Ubuntu/GNOME-only options (overlayfs, squashfs, snap, AppArmor).  The Fedora
-line mounts a persistent root and loads modules from it.  Two of the old
-arguments now do exist: earlycon=simplefb is served by
-CONFIG_SERIAL_EARLYCON_SIMPLEFB, and qcom_q6v5_pas.slpi_auto_boot is the
-module parameter the sensor stack uses; console=drm_log and the simplefb
-initcall blacklist remain unsupported.
+line mounts a persistent root and loads modules from it.
+
+Three of the old arguments do work here and are kept on the integration side:
+earlycon=simplefb is served by CONFIG_SERIAL_EARLYCON_SIMPLEFB,
+qcom_q6v5_pas.slpi_auto_boot is the module parameter the sensor stack uses
+(dropping it makes the SLPI auto-boot before userspace is ready), and
+console=drm_log names the DRM log console from CONFIG_DRM_CLIENT_LOG -- though
+it only registers while DRM_CLIENT_DEFAULT is "log", and Fedora's default is
+"fbdev".  The simplefb initcall blacklist is inert here: FB_SIMPLE is off and
+simpledrm owns the bootloader framebuffer.
+
+What the stage-1 initramfs does still need from the kernel is the USB stack
+built in (libcomposite/configfs/NCM, dwc3 + its Qualcomm glue, the Femto v2
+HS PHY, the I2C eUSB2 repeater and the QMP combo PHY) plus a console font it
+can read: the earlycon asks for TER16x32 by name and falls back to 8x16,
+which is only about 1.3 mm tall at 309 ppi.
 
 Known gaps
 ----------

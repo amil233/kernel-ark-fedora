@@ -34,6 +34,23 @@ Applied on `liuqin-fedora` on top of the config-layer commit, in this order:
   config had hidden: Fedora's aarch64 layers leave the CS35L41 codec off
   (the speakers would never probe) and the module trim dropped zram (no
   swap on the Fedora root).  Both are fixed by their own config commits.
+- The first device boot of the Fedora root exposed two more, both inherited
+  from the Ubuntu fragment that was dropped with `device/configs`:
+  - The stage-1 initramfs has no module tree, so the NCM/ECM rescue gadget
+    cannot exist unless its USB stack is built in.  Fedora leaves every
+    piece of it modular (`USB_GADGET`, `USB_CONFIGFS`, `USB_DWC3`,
+    `USB_DWC3_QCOM`, the SNPS Femto v2 HS PHY, the I2C eUSB2 repeater, and
+    the QMP combo PHY that `usb_1` lists as its `usb3-phy`).  `liuqin-rescue`
+    then finds no `usb0` and refuses to listen.
+  - Fedora builds no extra console font (`CONFIG_FONTS` is off), and the
+    earlycon in `drivers/tty/serial/earlycon-simplefb.c` selects
+    "TER16x32" by name and silently falls back to the 8x16 VGA glyph.
+    At 309 ppi an 8x16 cell is only about 1.3 mm tall, which is what the
+    first Fedora boot showed.  Both are restored as config commits, and
+    the early boot command line in the integration tree is put back to the
+    string the board DTS actually carries (the Fedora image had been
+    booting a stripped one that also lost
+    `qcom_q6v5_pas.slpi_auto_boot=0`).
 
 A19 is resolved by the DTS PHY compatible, and the panel driver is folded
 onto the upstream NT36532 driver (see B13).  What remains is the integration

@@ -89,6 +89,11 @@ jobs:
           make -C "$kernel" O="$out" ARCH=arm64 RUSTC="$RUSTC_BIN" rustavailable
 
           # Fedora 的选项和 custom-overrides 里的 liuqin 启动项都不能被悄悄关掉。
+          # 其中 USB 这组是 stage-1 的硬要求：initramfs 只有静态 busybox、
+          # 没有任何模块树，NCM gadget 要靠内建的 dwc3/QMP/typec 才能建出
+          # usb0，而 usb0 是 `liuqin-rescue` 唯一的传输通道。控制台字体同理：
+          # 8x16 的字形在这块 309 ppi 屏上不到 1 mm，earlycon 按名字取
+          # TER16x32，缺了就悄悄退回 8x16。
           for option in CONFIG_SECURITY_SELINUX=y CONFIG_ARM64_4K_PAGES=y \
                         CONFIG_RUST=y CONFIG_DEBUG_INFO=y \
                         CONFIG_DEBUG_INFO_BTF=y CONFIG_MODULE_COMPRESS=y \
@@ -96,6 +101,13 @@ jobs:
                         CONFIG_SCSI_UFSHCD=y CONFIG_SCSI_UFSHCD_PLATFORM=y \
                         CONFIG_SCSI_UFS_QCOM=y CONFIG_PHY_QCOM_QMP=y \
                         CONFIG_PHY_QCOM_QMP_UFS=y CONFIG_PINCTRL_SM8450=y \
+                        CONFIG_PHY_QCOM_QMP_COMBO=y \
+                        CONFIG_PHY_QCOM_USB_SNPS_FEMTO_V2=y \
+                        CONFIG_PHY_QCOM_I2C_EUSB2_REPEATER=y CONFIG_TYPEC=y \
+                        CONFIG_USB_GADGET=y CONFIG_USB_CONFIGFS=y \
+                        CONFIG_USB_DWC3=y CONFIG_USB_DWC3_QCOM=y \
+                        CONFIG_FONTS=y CONFIG_FONT_8x16=y \
+                        CONFIG_FONT_TER16x32=y \
                         CONFIG_SM_GCC_8450=y CONFIG_INTERCONNECT_QCOM_SM8450=y \
                         CONFIG_PINCTRL_SM8475=y CONFIG_SM_GPUCC_8450=y \
                         CONFIG_DRM_PANEL_NOVATEK_NT36532=m \
