@@ -132,23 +132,25 @@ initcall blacklist remain unsupported.
 Known gaps
 ----------
 
-  - PCIe0 / WCN6855: the device fork tunes the shared SM8550 Gen3x2 PCIe
-    tables, sets lanes = 1 and comments out two EQ registers so the WiFi
-    card links.  That was not ported: it changes a config every SM8550 board
-    uses.  Reproduce the link and use the sar2130p config the DTS already
-    names, or add a dedicated config/quirk.
+  - Audio topology: the board .m4 lives in the integration repo
+    (device/audio-topology/liuqin-speakers.m4) and is built with
+    linux-msm/audioreach-topology.  The integration side now packages the
+    result into liuqin-device at /usr/lib/firmware/qcom/sm8450/, so it sits on
+    the persistent root; submitting the board file upstream is the long-term
+    fix.
 
-  - The panel driver is the device-tested NT36532 one.  Mainline's 7.4
-    driver (47b823940e38) supports only csot,ppc100hb1-1; folding this
-    panel's descriptions onto it is the follow-up.
+  - The legacy TDM sink (0x0700100e) is what the SM8450 ADSP firmware in this
+    device implements.  If a firmware update moves it to the newer Audio-IF
+    module (0x0700117c), the liuqin TDM patch can go away and the topology's
+    MID rewrite with it.
 
-  - The AudioReach topology is still built in the integration repo and
-    installed into the stage-1 initramfs, which the persistent Fedora root
-    discards at switch_root.  It belongs in the rootfs under
-    /usr/lib/firmware/qcom/sm8450/.
+  - CS35L41 calibration only loads for the "Xiaomi-Pad-6-Pro" card with DSP
+    fw id 9; other cards keep the hardware defaults.
 
-  - CS35L41 calibration only loads for the "Xiaomi-Pad-6-Pro" card with
-    DSP fw id 9; other cards keep the hardware defaults.
+  - The panel driver is folded onto the upstream NT36532 driver and carries
+    this device's Tianma and CSOT descriptions locally.  Those should be sent
+    upstream once the panel selection is settled; the module parameter is not
+    something upstream would take.
 
 Rebase checklist
 ----------------

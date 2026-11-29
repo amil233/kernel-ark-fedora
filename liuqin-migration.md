@@ -16,16 +16,17 @@ Applied on `liuqin-fedora` on top of the config-layer commit, in this order:
 - Series A/B/C/D/E/F as below, with the combinations noted in each section.
 - Four items turned out to be already in 7.3.6 and are not repeated: the two
   clock fixes, the iris power-off order and the DPU disable order (B7).
-- A19 was not applied: the Fedora tree already carries SM8475 Gen3x1 PCIe0
-  support, and the device fork's delta is WCN6855 tuning of the shared
-  SM8550 tables; it is left as an investigation.
+- A19 needed no PHY work: the Fedora tree already carries the SM8475 Gen3x1
+  PCIe0 config with the same tuning the fork had patched into the shared
+  SM8550 tables; the DTS now names that PHY.
 - The GPU clock controller was missing from Fedora's arm64 config
   (`SM_GPUCC_8450 is not set`), so the Adreno device could not get its
   clocks.  Enabling `SM_GPUCC_8450` and `SM_VIDEOCC_8450` is its own commit.
 
-The remaining work after this series: the A19 investigation, folding the
-panel driver onto the upstream NT36532 driver, and the integration-tree
-changes listed at the end of this file.
+A19 is resolved by the DTS PHY compatible, and the panel driver is folded
+onto the upstream NT36532 driver (see B13).  What remains is the integration
+tree: it now installs the topology on the root filesystem and no longer
+carries the Ubuntu-era fragments, both handled in that repository.
 
 ## Sources and sizes
 
@@ -164,7 +165,7 @@ caps UFS at `=m`, which the stage-1 initramfs cannot load.
 | A14 | `usb: typec: ucsi: glink: keep failed registrations unregistered` | `ucsi_glink.c` | - |
 | A15 | `usb: dwc3: allow userspace control of the role switch` | `drd.c` | - |
 | A16 | `phy: qcom: qmp-combo: bring the DP PHY up before AUX works` | `phy-qcom-qmp-combo.c`, `phy-qcom-qmp-common.h` | - |
-| A19 | `phy: qcom: qmp-pcie: investigate the WCN6855 link on PCIe0` | `phy-qcom-qmp-pcie.c` (only if a fix is needed) | - |
+| A19 | `arm64: dts: qcom: sm8475: use the SM8475 Gen3x1 PCIe0 PHY` | `sm8475.dtsi` | - |
 | A20 | `phy: qcom: add the I2C eUSB2 repeater` | `phy-qcom-i2c-eusb2-repeater.c`, `Kconfig`, `Makefile`, `nxp,ptn3222.yaml` | `PHY_QCOM_I2C_EUSB2_REPEATER=m` |
 | A21 | `power: reset: qcom-pon: warm PS_HOLD reset for bootloader/recovery` | `qcom-pon.c` | - |
 | A22 | `power: reset: msm-poweroff: write the restart reason to IMEM` | `msm-poweroff.c` | - |
@@ -178,15 +179,13 @@ The four battmgr changes (identity, cooling levels, charger authentication,
 no wakeup source) are one commit: they are hunks of the same file with no
 boundary worth splitting in review.
 
-A19 is an investigation first.  Fedora already carries the SM8475 Gen3x1 PCIe0
-PHY (`9e953732c3ed`) and reverted the stable `skip_reset` change
-(`eb1479a287ce`); the device fork's 50-line delta on top is not another PHY:
-it edits the shared SM8550 Gen3x2 tables (SSC, lock, EQ), changes
-`lanes = 1`, comments out two EQ registers and adds `pr_debug` in
-`qphy_setbits/clrbits`.  That is a workaround for the WCN6855 card on a
-one-lane link affecting every SM8550 board using those tables.  Do not port it
-as-is: reproduce the link, then either use the `sar2130p` config the DTS
-already names (currently commented out) or add a dedicated config/quirk.
+A19 needed no PHY change.  Fedora already carries the SM8475 Gen3x1 PCIe0
+config (`9e953732c3ed`), which is tested with the WCN6856 WLAN card and is
+exactly the one-lane tuning the device fork had patched into the shared
+SM8550 tables (same serdes SSC/lock values, `lanes = 1`).  The fix is to
+point the DTS at `qcom,sm8475-qmp-gen3x1-pcie-phy`; the shared SM8550 tables
+stay untouched, and the fork's commented-out EQ registers and `pr_debug`
+additions are not carried.
 
 ## Series B - display
 
@@ -203,18 +202,16 @@ already names (currently commented out) or add a dedicated config/quirk.
 | B9 | `drm/msm/dsi: describe DSC slices per packet and fix the tx buffer lifetime` | `dsi_host.c`, `include/drm/drm_mipi_dsi.h` | - |
 | B11 | `drm/msm/dsi: fix the 7nm PHY init in bonded mode` | `dsi_phy_7nm.c`, `dsi_phy.h` | - |
 | B12 | `drm/msm/dp: bring the PHY up before AUX and retry DPCD` | `dp_aux.c`, `dp_ctrl.c`, `dp_ctrl.h`, `dp_display.c` | - |
-| B13 | `drm/panel: add the Novatek NT36532 driver for the liuqin panel` | `panel-novatek-nt36532.c`, `panel/Kconfig`, `panel/Makefile` | `DRM_PANEL_NOVATEK_NT36532=m` |
+| B13 | `drm/panel: fold the liuqin panels onto the upstream NT36532 driver` | `panel-novatek-nt36532.c` | `DRM_PANEL_NOVATEK_NT36532=m` |
 | B14 | `backlight: ktz8866: drive the two-chip backlight pair` | `ktz8866.c` | `BACKLIGHT_KTZ8866=m` |
 
 B6 and B7 touch `dpu_encoder.c`.  B7 is already in 7.3.6, so B6 applies the
 rest of that file's patch: the channel/mixer array sizes and the reset-mixers
 arrays.
 
-B13 is the device-tested driver for now.  Mainline merged a smaller NT36532
-driver in 7.4 (`47b823940e38`, `csot,ppc100hb1-1` only) which cannot drive
-this panel, so the follow-up is to fold the liuqin panel descriptions onto
-that driver; carrying the working one first keeps the display alive while
-that is validated.
+B13 starts from mainline's NT36532 driver (`47b823940e38`) and adds this
+device's two panel descriptions, so there is one driver for both the upstream
+`csot,ppc100hb1-1` panel and the liuqin Tianma/CSOT modules.
 
 ## Series C - input
 
@@ -323,12 +320,10 @@ Where 7.3.6 and 7.4 differ, and what it means here:
 - Upstream 7.4 did add the TDM machine-driver work and AudioReach fixes
   (E1-E5), and those are the better implementations to carry.
 
-Improvements worth making on the integration side:
-
-- Install the built topology into the rootfs (`/lib/firmware/qcom/sm8450/`),
-  not the stage-1 initramfs.  The card probes long after `switch_root`, the
-  rootfs is where `linux-firmware` lives, and the initramfs only needs to
-  mount the root.
+On the integration side the built topology is now packaged into the
+`liuqin-device` RPM at `/usr/lib/firmware/qcom/sm8450/`, so it lives on the
+persistent root with the rest of the firmware; the stage-1 initramfs no
+longer carries it.
 - The UCM profile in `device/gnome-overlay` stays; it is the only thing that
   names the card's mixer elements for PipeWire, and it keeps the amplifier
   gains muted until the calibration path works.
@@ -372,12 +367,12 @@ they are the right shape:
   second chip, and probe order is forced with `-EPROBE_DEFER`.  Two chips on
   one bus are a device-tree fact; prefer describing both and making the
   driver instance-safe, or at least document why the mirror is safe.
-- `panel-novatek-nt36532`: `desc_sel` and `force_fps` module parameters,
-  1281 lines and bring-up debugfs.  Replaced by the 7.4 upstream driver plus
-  liuqin panel data (B13).
-- `phy-qcom-qmp-pcie`: table edits of the shared SM8550 Gen3x2 config,
-  `lanes = 1`, commented-out EQ registers and `pr_debug` in the bit helpers
-  (A19).  Reproduce and reimplement as a dedicated config or quirk.
+- `panel-novatek-nt36532`: the `desc_sel`/`force_fps` parameters and the
+  debugfs DCS channel are not carried; the driver is now the upstream one
+  plus this panel's data (B13).
+- `phy-qcom-qmp-pcie`: the fork's table edits of the shared SM8550 Gen3x2
+  config and `lanes = 1` are not needed; the DTS now uses the SM8475 Gen3x1
+  config that already has those values (A19).
 - `nt36523`: bring-up hacks in the old history (diagnostic attributes that
   read hardware, pen scaling, firmware chosen by panel module).  Keep only
   what the device needs, and keep it out of the input core's fast paths.
