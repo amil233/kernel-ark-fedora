@@ -19,3 +19,8 @@ The older mainline/Ubuntu firstboot fragment is deliberately not carried over.
 It built almost everything in because that image had no module tree at all,
 and it also carried Ubuntu/GNOME-only options (overlayfs, squashfs, snap,
 AppArmor) that the Fedora line does not use.
+
+Note on RPMB: SCSI_UFSHCD depends on "RPMB || !RPMB".  Fedora builds RPMB as
+a module, and a modular dependency caps the UFS core at =m no matter what this
+fragment asks for.  RPMB is not needed to mount the root filesystem (the
+mainline liuqin tree disabled it too), so it is turned off here instead.
