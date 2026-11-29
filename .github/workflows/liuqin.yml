@@ -100,6 +100,7 @@ jobs:
                         CONFIG_PINCTRL_SM8475=y CONFIG_SM_GPUCC_8450=y \
                         CONFIG_DRM_PANEL_NOVATEK_NT36532=m \
                         CONFIG_TOUCHSCREEN_NT36523_SPI=y \
+                        CONFIG_SND_SOC_CS35L41_I2C=m \
                         CONFIG_HID_NANOSIC=m CONFIG_TEE_QSEECOM=m; do
             grep -qxF "$option" "$out/.config" || {
               echo "the Fedora configuration lost: $option" >&2

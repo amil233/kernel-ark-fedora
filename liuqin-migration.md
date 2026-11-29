@@ -265,8 +265,8 @@ liuqin stay a device commit.
 | E8 | `ASoC: sc8280xp: describe the liuqin TDM policy as board data` | `sc8280xp.c`, `common.c` | - |
 | E9 | `ASoC: audioreach: support the legacy TDM sink the SM8450 firmware has` | `audioreach.c`, `audioreach.h`, `qdsp6/topology.c` | - |
 | E10 | `ASoC: lpass: preserve macro clock ordering with PM clocks` | `lpass-macro-common.c/.h`, `lpass-{rx,tx,va}-macro.c` | - |
-| E11 | `ASoC: cs35l41: program the ASP RX slots from the TDM mask` | `cs35l41.c`, `cs35l41.h` (part) | - |
-| E12 | `ASoC: cs35l41: load the liuqin speaker calibration` | `cs35l41.c/.h` (rest), `wm_adsp.c/.h`, `cirrus/cs_dsp.c` | - |
+| E11 | `ASoC: cs35l41: program the ASP RX slots from the TDM mask` | `cs35l41.c`, `cs35l41.h` (part) | `SND_SOC_CS35L41_I2C=m` |
+| E12 | `ASoC: cs35l41: load the liuqin speaker calibration` | `cs35l41.c/.h` (rest), `wm_adsp.c/.h`, `cirrus/cs_dsp.c` | (same) |
 | E13 | `ASoC: wcd938x: handle RX interrupts without a local regmap` | `wcd-common.c` | - |
 
 E1-E5 were checked with `git apply --check` against the current tree and apply
@@ -285,6 +285,12 @@ firmware in this device exposes the legacy TDM endpoint (`0x0700100e`), not
 the newer Audio-IF module (`0x0700117c`).  Upstream 7.4 supports the Audio-IF
 path only, so the legacy sink stays a liuqin commit.  See "Audio topology"
 below.
+
+The four speaker amplifiers are CS35L41s on I2C.  Fedora's generic layer
+turns `SND_SOC_CS35L41_I2C` off for aarch64 (only the x86 laptops enable it),
+so porting E11/E12 without a config file left the codec unbuilt and the
+speakers silent.  The override turns it back on as a module; the old fragment
+had it `=y` because that root carried no module tree.
 
 ## Series F - camera (optional, not boot-critical)
 
