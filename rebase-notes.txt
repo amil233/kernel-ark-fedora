@@ -22,8 +22,13 @@ The snapshot commit d4721a221796 has exactly that tree:
 
   git diff --stat 501d0fa87431 d4721a221796    # must be empty
 
-Our changes on top (19 files at the time of writing, including this one)
-------------------------------------------------------------------------
+Our changes on top
+------------------
+
+The driver work is tracked as the commit series in liuqin-migration.md; this
+file records what is on the branch and why, for rebases.  Today the branch
+carries the CI, the device tree, the boot configuration and the module trim;
+the drivers in that plan are applied on top, one logical commit each.
 
 1. CI and repository plumbing
 
@@ -76,8 +81,10 @@ Our changes on top (19 files at the time of writing, including this one)
 
 4. Device module trim
 
-   redhat/configs/liuqin-trim.config   generated list of "# CONFIG_X is not set"
-   redhat/configs/liuqin-trim.py       the generator
+   redhat/configs/custom-overrides/generic/arm/aarch64/CONFIG_*  one file per
+                                                                 trimmed symbol
+   redhat/configs/liuqin-trim.manifest   files owned by the trim
+   redhat/configs/liuqin-trim.py         the generator
 
    Rule: a driver module that the known-good mainline liuqin kernel does not
    enable is not needed on this device.  The Fedora base has about 5300
@@ -86,6 +93,10 @@ Our changes on top (19 files at the time of writing, including this one)
    keep list covers virtual/storage/networking drivers a Fedora user space
    uses plus Qualcomm/SM8450 blocks (including new names that did not exist
    when the reference config was made).
+
+   The trim is not a fragment merged by hand: each entry is a normal file in
+   the last config layer, so build_configs.sh applies it together with the
+   boot options.  The workflow only runs build_configs.sh and olddefconfig.
 
    Regenerate after a base change:
 
@@ -97,11 +108,13 @@ Our changes on top (19 files at the time of writing, including this one)
      python3 redhat/configs/liuqin-trim.py \
        --fedora-config redhat/configs/kernel-aarch64-fedora.config \
        --reference /path/to/known-good-liuqin/.config \
-       --output redhat/configs/liuqin-trim.config
+       --layer-dir redhat/configs/custom-overrides/generic/arm/aarch64 \
+       --manifest redhat/configs/liuqin-trim.manifest
 
      rm -f redhat/configs/kernel-*.config
 
-   The workflow merges the fragment with merge_config.sh before olddefconfig.
+   The generator removes files it wrote before and no longer wants, but never
+   touches a CONFIG_* file it does not own (the boot options, driver commits).
 
 
 Deliberately not carried
@@ -136,7 +149,9 @@ Rebase checklist
     one commit), keeping no kernel-ark history.
  3. Re-apply: .gitignore whitelist, .github/workflows/liuqin.yml, the DTS
     files, the sm8450 hunks (drop any hunk already upstream), the
-    custom-overrides and README.liuqin.
+    custom-overrides and README.liuqin, then the driver series in
+    liuqin-migration.md (git apply -3; the diverged list there is where
+    conflicts are expected).
  4. Rebuild the config and confirm SCSI_UFSHCD stays =y:
 
       cd redhat/configs
@@ -144,7 +159,7 @@ Rebase checklist
       grep -E '^CONFIG_SCSI_UFSHCD=|^CONFIG_RPMB=' kernel-aarch64-fedora.config
 
     If Fedora changes RPMB or the UFS stack, adjust the override.  Also
-    regenerate liuqin-trim.config (see item 4 above) and check that the
+    regenerate the trim layer files (see item 4 above) and check that the
     module count is still around 1700 rather than the full Fedora set.
  5. Compare the delta with the file list above:
 

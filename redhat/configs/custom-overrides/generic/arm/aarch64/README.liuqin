@@ -24,3 +24,13 @@ Note on RPMB: SCSI_UFSHCD depends on "RPMB || !RPMB".  Fedora builds RPMB as
 a module, and a modular dependency caps the UFS core at =m no matter what this
 fragment asks for.  RPMB is not needed to mount the root filesystem (the
 mainline liuqin tree disabled it too), so it is turned off here instead.
+
+The directory also holds the device configuration from the driver migration:
+one CONFIG_* file for every option that differs from Fedora's value, added by
+the commit that needs it (see liuqin-migration.md), plus the generated module
+trim (redhat/configs/liuqin-trim.manifest lists the files the trim owns).
+This is the same mechanism Fedora uses; nothing merges a fragment into
+.config after the fact.
+
+Config files here are applied last, so a device override always wins over
+Fedora's own value.

@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Generate redhat/configs/liuqin-trim.config from a Fedora config.
+"""Generate the liuqin module-trim files for the Fedora config layers.
 
 The liuqin device only needs a small part of Fedora's driver set.  This script
 takes the Fedora aarch64 configuration produced by redhat/configs and the
-.config of a known-good mainline liuqin kernel, then emits "# CONFIG_X is not
-set" for every driver module that the reference kernel does not enable.  The
-result is merged by .github/workflows/liuqin.yml after build_configs.sh.
+.config of a known-good mainline liuqin kernel, then writes
+"# CONFIG_X is not set" for every driver module that the reference kernel does
+not enable.
+
+The result is not merged into .config by hand: the files are written into
+redhat/configs/custom-overrides/generic/arm/aarch64, the last layer of
+priority.fedora, so build_configs.sh applies them exactly like any other
+Fedora config layer.
 
 Only modules (=m) are trimmed.  Disabling Fedora's built-in (=y) drivers would
 hit arch/core options: the reference is an arm64 defconfig, not a machine
@@ -14,10 +19,13 @@ defconfig, and many of its built-ins are generic platform code.
 
 Usage (from the kernel tree root):
 
-    redhat/configs/build_configs.sh (via make or directly)
+    (cd redhat/configs && ARCH_MACH=aarch64 RHJOBS=$(nproc) \
+        ./build_configs.sh kernel fedora)
     python3 redhat/configs/liuqin-trim.py \
         --fedora-config redhat/configs/kernel-aarch64-fedora.config \
-        --reference /path/to/known-good-liuqin/.config
+        --reference /path/to/known-good-liuqin/.config \
+        --layer-dir redhat/configs/custom-overrides/generic/arm/aarch64 \
+        --manifest redhat/configs/liuqin-trim.manifest
 
 See rebase-notes.txt for when to regenerate.
 """
@@ -83,18 +91,7 @@ def symbol_paths(tree):
     return paths
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--fedora-config', required=True, type=pathlib.Path)
-    parser.add_argument('--reference', required=True, type=pathlib.Path)
-    parser.add_argument('--output', required=True, type=pathlib.Path)
-    parser.add_argument('--tree', default='.', type=pathlib.Path)
-    args = parser.parse_args()
-
-    fedora = read_config(args.fedora_config)
-    reference = read_config(args.reference)
-    paths = symbol_paths(args.tree)
-
+def trim_symbols(fedora, reference, paths):
     trimmed = []
     kept = []
     for symbol, value in fedora.items():
@@ -112,9 +109,78 @@ def main():
             kept.append(symbol)
             continue
         trimmed.append(symbol)
+    return sorted(trimmed), kept
 
-    header = """# Liuqin device trim fragment, merged after redhat/configs produced the
-# Fedora aarch64 configuration.
+
+def read_manifest(path):
+    if not path or not path.exists():
+        return set()
+    return set(line.strip() for line in path.read_text().splitlines() if line.strip())
+
+
+def write_layer(layer_dir, trimmed, manifest_path, dry_run):
+    """Write one CONFIG_ file per trimmed symbol, and drop stale ones.
+
+    Files in layer_dir that are not listed in the manifest belong to another
+    override (the boot options, a driver commit); they are never touched.
+    """
+    owned = read_manifest(manifest_path)
+    foreign = set()
+    for entry in layer_dir.glob('CONFIG_*'):
+        if entry.name not in owned:
+            foreign.add(entry.name)
+
+    wanted = set(trimmed)
+    conflicts = sorted(wanted & foreign)
+    if conflicts:
+        raise SystemExit(
+            'refusing to overwrite other overrides: ' + ', '.join(conflicts))
+
+    stale = sorted(owned - wanted)
+    added = 0
+    for symbol in sorted(wanted):
+        entry = layer_dir / symbol
+        text = f'# {symbol} is not set\n'
+        if not entry.exists() or entry.read_text() != text:
+            added += 1
+            if not dry_run:
+                entry.write_text(text)
+    for symbol in stale:
+        entry = layer_dir / symbol
+        if entry.exists() and not dry_run:
+            entry.unlink()
+
+    if not dry_run:
+        manifest_path.write_text('\n'.join(sorted(wanted)) + '\n')
+
+    return added, len(stale), len(foreign)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--fedora-config', required=True, type=pathlib.Path)
+    parser.add_argument('--reference', required=True, type=pathlib.Path)
+    parser.add_argument('--tree', default='.', type=pathlib.Path)
+    parser.add_argument('--output', type=pathlib.Path,
+                        help='also write a single flat fragment (legacy)')
+    parser.add_argument('--layer-dir', type=pathlib.Path,
+                        help='write one CONFIG_* file per symbol here')
+    parser.add_argument('--manifest', type=pathlib.Path,
+                        help='list of files owned by the trim (with --layer-dir)')
+    parser.add_argument('--dry-run', action='store_true')
+    args = parser.parse_args()
+
+    fedora = read_config(args.fedora_config)
+    reference = read_config(args.reference)
+    paths = symbol_paths(args.tree)
+
+    trimmed, kept = trim_symbols(fedora, reference, paths)
+
+    print(f'trimmed modules: {len(trimmed)}')
+    print(f'kept Qualcomm/user-space modules: {len(kept)}')
+
+    if args.output:
+        header = """# Liuqin device trim fragment, applied by redhat/configs/build_configs.sh.
 #
 # Rule: a driver module that the known-good mainline liuqin kernel
 # (linux-sm8450-liuqin, liuqin-7.3-fedora) does not enable is not needed on
@@ -124,20 +190,26 @@ def main():
 # Qualcomm/SM8450 blocks (including names that did not exist when the
 # reference config was made).
 #
-# Built-in (=y) Fedora drivers are not touched.  The reference is an arm64
-# defconfig, not a machine defconfig, so blindly disabling its built-ins would
-# hit arch/core options.  The module set is what makes the build and the
-# artifact large.
-#
 # Regenerate after a rebase with redhat/configs/liuqin-trim.py; see
 # rebase-notes.txt.
 """
-    lines = [header]
-    lines += [f'# {symbol} is not set' for symbol in sorted(trimmed)]
-    args.output.write_text('\n'.join(lines) + '\n')
-    print(f'trimmed modules: {len(trimmed)}')
-    print(f'kept Qualcomm/user-space modules: {len(kept)}')
-    print(f'wrote {args.output}')
+        lines = [header]
+        lines += [f'# {symbol} is not set' for symbol in trimmed]
+        args.output.write_text('\n'.join(lines) + '\n')
+        print(f'wrote {args.output}')
+
+    if not args.layer_dir:
+        return
+    if not args.manifest and not args.dry_run:
+        raise SystemExit('--layer-dir needs --manifest')
+
+    added, stale, foreign = write_layer(
+        args.layer_dir, trimmed, args.manifest, args.dry_run)
+    print(f'layer files added or updated: {added}')
+    print(f'layer files dropped: {stale}')
+    print(f'kept other overrides: {foreign}')
+    if args.dry_run:
+        print('dry run: nothing written')
 
 
 if __name__ == '__main__':

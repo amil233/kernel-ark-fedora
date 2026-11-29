@@ -72,20 +72,17 @@ jobs:
           out=$GITHUB_WORKSPACE/out/kernel
           mkdir -p "$out"
 
-          # redhat/Makefile 只在推导 RPM 版本号时才需要 rpmbuild；直接调
-          # configs 下的分层合并脚本生成 Fedora aarch64 配置，再由
-          # olddefconfig 补齐新选项。
+          # 设备配置不在这里拼 .config：liuqin 的启动项、驱动选项和模块裁剪
+          # 都在 redhat/configs/custom-overrides/generic/arm/aarch64/ 里，由
+          # build_configs.sh 按 priority.fedora 的层序一起合并，再由
+          # olddefconfig 补齐新选项。redhat/Makefile 只在推导 RPM 版本号时
+          # 才需要 rpmbuild，所以直接调 configs 下的脚本。
           cd "$kernel/redhat/configs"
           ARCH_MACH=aarch64 RHJOBS="$(nproc)" ENABLE_WERROR= \
             ./build_configs.sh kernel fedora
           cp kernel-aarch64-fedora.config "$out/.config"
           cd "$kernel"
           rm -f "$kernel/redhat/configs"/kernel-*.config
-          # 设备裁剪：把参考设备内核没有启用的驱动模块全部关掉，只保留
-          # Fedora 用户态和 liuqin 硬件需要的部分。文件由
-          # redhat/configs/liuqin-trim.py 生成，-Q 是关掉逐项重定义告警。
-          sh scripts/kconfig/merge_config.sh -m -Q -O "$out" \
-            "$out/.config" "$kernel/redhat/configs/liuqin-trim.config"
           make -C "$kernel" O="$out" ARCH=arm64 RUSTC="$RUSTC_BIN" olddefconfig
           # 工具链不完整时 olddefconfig 会悄悄关掉 RUST；这个目标会把缺什么
           # 打到日志里，比只看到断言失败好查。
