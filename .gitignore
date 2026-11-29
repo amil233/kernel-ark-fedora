@@ -209,3 +209,7 @@ sphinx_*/
 
 # bc language scripts (not LLVM bitcode)
 !kernel/time/timeconst.bc
+
+# keep the CI workflow tracked (negate any rule that ignores .github)
+!.github
+!.github/**
