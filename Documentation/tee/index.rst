@@ -11,4 +11,5 @@ TEE Subsystem
    op-tee
    amd-tee
    ts-tee
+   qseecom
    qtee
