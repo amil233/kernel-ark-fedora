@@ -171,6 +171,14 @@ jobs:
             kernel.release kernel.commit >SHA256SUMS)
           printf 'kernel release: %s\n' "$release"
           printf 'modules: %s\n' "$(grep -c '\.ko' "$dest/modules.manifest")"
+      - name: Strip the debug information
+        run: |
+          set -euo pipefail
+          # Fedora 发布内核同样是在构建时带调试信息、发布前剥掉；调试信息
+          # 需要时另外出 debuginfo 包，不放进启动产物。模块在
+          # modules_install 时已经用 INSTALL_MOD_STRIP=1 剥过。
+          strip --strip-debug out/kernel/vmlinux
+          ls -lh out/kernel/vmlinux
       - name: Record the build identity
         run: |
           set -euo pipefail

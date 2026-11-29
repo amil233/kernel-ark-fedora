@@ -28,7 +28,11 @@ Our changes on top (19 files at the time of writing, including this one)
 1. CI and repository plumbing
 
    .github/workflows/liuqin.yml   build the Fedora aarch64 kernel and upload
-                                  Image, modules and the dtb
+                                  Image, modules and the dtb.  The modules
+                                  are installed with INSTALL_MOD_STRIP=1 and
+                                  the artifact's vmlinux is stripped of debug
+                                  information, as Fedora's release kernels
+                                  are; debuginfo would be a separate package.
    .gitignore                     un-ignore .github (upstream ignores all .*)
 
 2. Device tree
