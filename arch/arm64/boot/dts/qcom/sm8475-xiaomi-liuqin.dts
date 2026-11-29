@@ -1539,7 +1539,15 @@
 
 		novatek,pen-support;
 
-		firmware-name = "novatek/liuqin/novatek_nt36532_m81_fw_csot.bin";
+		/*
+		 * The fitted module on this board is the Tianma m81_36_02_0a
+		 * (the vendor display log names qcom,mdss_dsi_m81_36_02_0a_*).
+		 * The two modules need different touch firmware, and the
+		 * driver prefers the module name the bootloader puts on the
+		 * command line, so this default only covers the boot paths
+		 * that do not carry it; it must still match the fitted panel.
+		 */
+		firmware-name = "novatek/liuqin/novatek_nt36532_m81_fw_tm.bin";
 
 		/*
 		 * The NT36532 is a TDDI die shared with the display. The DRM

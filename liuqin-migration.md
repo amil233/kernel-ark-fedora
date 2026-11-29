@@ -243,6 +243,9 @@ tree.  The Fedora root has one, so these are modules except the touch
 driver: it reads saved_command_line to pick the firmware for the fitted
 panel module, and that symbol is not exported to modules.  The old tree
 built it in for the same reason, and the touch firmware is in the initramfs.
+The DTS default for `firmware-name` names the Tianma file because that is
+the module this board has; the command line still selects the CSOT file on
+a unit that reports m81_42_02_0b.
 
 ## Series D - TEE / QSEECOM
 
