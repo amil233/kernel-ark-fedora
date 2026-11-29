@@ -122,23 +122,33 @@ Deliberately not carried
 
 The mainline/Ubuntu firstboot fragment and the old boot arguments are not
 copied.  They assumed a RAM-only root with no module tree, and included
-Ubuntu/GNOME-only options (overlayfs, squashfs, snap, AppArmor) plus
-arguments that do not exist in this tree (earlycon=simplefb, console=drm_log,
-the simplefb initcall blacklist, qcom_q6v5_pas.slpi_auto_boot).  The Fedora
-line mounts a persistent root and loads modules from it.
+Ubuntu/GNOME-only options (overlayfs, squashfs, snap, AppArmor).  The Fedora
+line mounts a persistent root and loads modules from it.  Two of the old
+arguments now do exist: earlycon=simplefb is served by
+CONFIG_SERIAL_EARLYCON_SIMPLEFB, and qcom_q6v5_pas.slpi_auto_boot is the
+module parameter the sensor stack uses; console=drm_log and the simplefb
+initcall blacklist remain unsupported.
 
 Known gaps
 ----------
 
-Drivers that still live only in the mainline liuqin tree:
+  - PCIe0 / WCN6855: the device fork tunes the shared SM8550 Gen3x2 PCIe
+    tables, sets lanes = 1 and comments out two EQ registers so the WiFi
+    card links.  That was not ported: it changes a config every SM8550 board
+    uses.  Reproduce the link and use the sar2130p config the DTS already
+    names, or add a dedicated config/quirk.
 
-  - panel-novatek-nt36532 (display panel)
-  - drivers/input/touchscreen/nt36523 (touchscreen)
-  - hid-nanosic / wn8030 (magnetic keyboard)
-  - SM_GPUCC_8450 / SM_CAMCC_8450 configuration and their consumers
+  - The panel driver is the device-tested NT36532 one.  Mainline's 7.4
+    driver (47b823940e38) supports only csot,ppc100hb1-1; folding this
+    panel's descriptions onto it is the follow-up.
 
-Until these are ported, the Fedora kernel can mount its root, but the panel,
-touch and keyboard will not work.
+  - The AudioReach topology is still built in the integration repo and
+    installed into the stage-1 initramfs, which the persistent Fedora root
+    discards at switch_root.  It belongs in the rootfs under
+    /usr/lib/firmware/qcom/sm8450/.
+
+  - CS35L41 calibration only loads for the "Xiaomi-Pad-6-Pro" card with
+    DSP fw id 9; other cards keep the hardware defaults.
 
 Rebase checklist
 ----------------
