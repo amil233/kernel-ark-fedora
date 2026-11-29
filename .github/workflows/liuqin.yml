@@ -1,17 +1,14 @@
 name: Liuqin Fedora kernel
 # kernel-ark 跟 kernel-ark 的 fedora-7.3 稳定分支；设备线在孤儿分支
 # liuqin-fedora 上开发，只把这个快照推到 GitHub，不带 kernel-ark 的历史。
-# 这条 workflow 用本树的 Fedora aarch64 配置做底，叠上集成仓
-# liuqin-installer-fedora 里的设备片段，编出 Image 和模块；目录结构跟设备
-# 内核仓 linux-sm8450-liuqin 的 CI 产物一致，集成仓可以直接取用：
 #
-#   kernel/          Image、.config、vmlinux、System.map、build-info.json、SHA256SUMS
-#   kernel-modules/  modules.tar、modules.manifest、kernel.release、kernel.commit
+# 这条 workflow 只依赖本仓：用 redhat/configs 里的 Fedora aarch64 配置编译
+# Image 和模块，产物放在 kernel/ 和 kernel-modules/ 两个目录里。集成仓用
+# PAT_GET_KERNEL 下载这个 artifact 再按自己的需要打包；内核配置不为了迁就
+# 集成仓的脚本而改。
 #
-# 注意 linux-sm8450-liuqin 跟的是主线，这里跟的是 Fedora 的 fedora-7.3，
-# 内核版本和补丁集不同。设备树也还没并进来：等
-# arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dts 出现，构建和产物会自动
-# 带上 sm8475-xiaomi-liuqin.dtb。
+# 设备树还没并进这棵树：等 arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dts
+# 出现，构建和产物会自动带上 sm8475-xiaomi-liuqin.dtb。
 on:
   push:
     branches: [liuqin-fedora]
@@ -25,104 +22,84 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    # Fedora 的 aarch64 配置比设备内核大（模块签名、大量 =m 驱动）；用
-    # ubuntu-26.04-arm，磁盘 145 GB，构建和产物都放得下。
+    # Fedora 的 aarch64 配置带调试信息、BTF、Rust 和模块签名，构建量比设备
+    # 内核大；ubuntu-26.04-arm 有 145 GB 磁盘，放得下完整构建和产物。
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
-      CCACHE_MAXSIZE: 2G
+      CCACHE_MAXSIZE: 4G
     steps:
       - name: Check out kernel-ark
         uses: actions/checkout@v4
         with:
           path: kernel-ark
           persist-credentials: false
-      - name: Check out the integration repository
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository_owner }}/xiaomipad-6pro-mainline
-          # 设备片段（含 SELinux）在集成仓的 Fedora 分支上，不能取 Ubuntu 线的
-          # liuqin-install。
-          ref: liuqin-installer-fedora
-          path: project
-          persist-credentials: false
-      - uses: ./project/.github/actions/free-disk
       - name: Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential bc bison flex libssl-dev libelf-dev python3 \
-            ccache kmod rsync device-tree-compiler openssl
+            ccache kmod rsync device-tree-compiler openssl dwarves xz-utils \
+            rustc rust-src bindgen
+      - name: Rust toolchain
+        run: |
+          set -euo pipefail
+          rustc --version
+          bindgen --version
+          pahole --version
+          openssl version
+          # 发行版的 Rust 不带 rust-src；内核编 Rust 时要显式指到 core 源码。
+          rust_lib_src=/usr/src/rustc-$(rustc --version | cut -d' ' -f2)/library
+          test -d "$rust_lib_src/core/src" || {
+            echo "no Rust core sources at $rust_lib_src" >&2
+            exit 1
+          }
+          echo "RUST_LIB_SRC=$rust_lib_src" >>"$GITHUB_ENV"
       - name: Cache the compiler
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: kernel-ark-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kernel-ark/redhat/configs/priority.*', 'project/device/configs/**', 'kernel-ark/.github/kernel-ci.config') }}-${{ github.sha }}
+          key: kernel-ark-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kernel-ark/redhat/configs/priority.*') }}-${{ github.sha }}
           restore-keys: |
-            kernel-ark-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kernel-ark/redhat/configs/priority.*', 'project/device/configs/**', 'kernel-ark/.github/kernel-ci.config') }}-
+            kernel-ark-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('kernel-ark/redhat/configs/priority.*') }}-
       - name: Configure
         run: |
           set -euo pipefail
           kernel=$GITHUB_WORKSPACE/kernel-ark
-          out=$GITHUB_WORKSPACE/project/out/kernel
+          out=$GITHUB_WORKSPACE/out/kernel
           mkdir -p "$out"
 
-          # 1. 用本树的 Fedora aarch64 配置。直接调 redhat/configs 下的脚本，
-          #    不必安装 rpmbuild；这里只做分层合并，合并片段后会 olddefconfig。
+          # redhat/Makefile 只在推导 RPM 版本号时才需要 rpmbuild；直接调
+          # configs 下的分层合并脚本生成 Fedora aarch64 配置，再由
+          # olddefconfig 补齐新选项。
           cd "$kernel/redhat/configs"
           ARCH_MACH=aarch64 RHJOBS="$(nproc)" ENABLE_WERROR= \
             ./build_configs.sh kernel fedora
           cp kernel-aarch64-fedora.config "$out/.config"
           cd "$kernel"
           rm -f "$kernel/redhat/configs"/kernel-*.config
-
-          # 2. 设备片段，列表以集成仓 kernel/source.json 为准；和
-          #    linux-sm8450-liuqin 的 CI 读的是同一份。
-          python3 - "$GITHUB_WORKSPACE/project/kernel/source.json" >"$RUNNER_TEMP/fragments.txt" <<'PY'
-          import json, sys
-          for path in json.load(open(sys.argv[1]))['config_fragments']:
-              print(path)
-          PY
-          mapfile -t fragments <"$RUNNER_TEMP/fragments.txt"
-          args=()
-          for fragment in "${fragments[@]}"; do
-            test -f "$GITHUB_WORKSPACE/project/$fragment" || {
-              echo "missing config fragment: $fragment" >&2
-              exit 1
-            }
-            args+=("$GITHUB_WORKSPACE/project/$fragment")
-          done
-          test "${#args[@]}" -gt 0 || {
-            echo "kernel/source.json lists no config fragments" >&2
-            exit 1
-          }
-
-          # 3. 先设备片段、后 CI 覆盖，最后 olddefconfig 把不成立的选项收干净。
-          sh scripts/kconfig/merge_config.sh -m -O "$out" \
-            "$out/.config" "${args[@]}" "$kernel/.github/kernel-ci.config"
           make -C "$kernel" O="$out" ARCH=arm64 olddefconfig
+          # 工具链不完整时 olddefconfig 会悄悄关掉 RUST；这个目标会把缺什么
+          # 打到日志里，比只看到断言失败好查。
+          make -C "$kernel" O="$out" ARCH=arm64 rustavailable
 
-          # 设备线依赖的选项不能被片段或 olddefconfig 丢掉；调试信息、Rust 和
-          # 模块压缩则必须关掉，否则产物和集成仓的打包脚本对不上。
-          for option in CONFIG_SECURITY_SELINUX=y CONFIG_ARM64_4K_PAGES=y; do
+          # Fedora 自己的选项不能因为工具链没装全被悄悄关掉。
+          for option in CONFIG_SECURITY_SELINUX=y CONFIG_ARM64_4K_PAGES=y \
+                        CONFIG_RUST=y CONFIG_DEBUG_INFO=y \
+                        CONFIG_DEBUG_INFO_BTF=y CONFIG_MODULE_COMPRESS=y \
+                        CONFIG_MODULE_COMPRESS_XZ=y; do
             grep -qxF "$option" "$out/.config" || {
-              echo "the configuration lost: $option" >&2
+              echo "the Fedora configuration lost: $option" >&2
               exit 1
             }
           done
-          for option in CONFIG_RUST=y CONFIG_MODULE_COMPRESS=y; do
-            if grep -qxF "$option" "$out/.config"; then
-              echo "the configuration kept: $option" >&2
-              exit 1
-            fi
-          done
-          grep -E '^CONFIG_LOCALVERSION=|^CONFIG_SECURITY_SELINUX=|^CONFIG_ARM64_4K_PAGES=' \
+          grep -E '^CONFIG_LOCALVERSION=|^CONFIG_RUST=|^CONFIG_MODULE_COMPRESS=|^CONFIG_DEBUG_INFO=' \
             "$out/.config"
       - name: Build the kernel
         run: |
           set -euo pipefail
           kernel=$GITHUB_WORKSPACE/kernel-ark
-          out=$GITHUB_WORKSPACE/project/out/kernel
+          out=$GITHUB_WORKSPACE/out/kernel
           dtb=arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dtb
           # 版本串带上提交，和设备内核的 7.3.0-g<sha> 保持同一读法；显式给
           # LOCALVERSION 也避开了 setlocalversion 按 tag 追加的 "+"。
@@ -143,42 +120,67 @@ jobs:
             KCFLAGS="-ffile-prefix-map=$kernel=/build/linux -ffile-prefix-map=$out=/build/kernel" \
             KAFLAGS="-ffile-prefix-map=$kernel=/build/linux -ffile-prefix-map=$out=/build/kernel" \
             "${targets[@]}"
-      - name: Build the module tree
-        env:
-          KERNEL_DIR: ${{ github.workspace }}/kernel-ark
-          KERNEL_OUT: ${{ github.workspace }}/project/out/kernel
-          OUT_DIR: ${{ github.workspace }}/project/out/kernel-modules
-        # 集成仓的打包脚本按 *.ko 计数，所以 CI 覆盖里关掉了模块压缩。
+      - name: Package the module tree
         run: |
           set -euo pipefail
-          export LOCALVERSION="-g$(git -C "$KERNEL_DIR" rev-parse --short=12 HEAD)"
-          sh project/tools/build-liuqin-kernel-modules.sh
-      - name: Record the artifact identity
+          kernel=$GITHUB_WORKSPACE/kernel-ark
+          out=$GITHUB_WORKSPACE/out/kernel
+          dest=$GITHUB_WORKSPACE/out/kernel-modules
+          localversion="-g$(git -C "$kernel" rev-parse --short=12 HEAD)"
+          release=$(cat "$out/include/config/kernel.release")
+          case $release in ''|*[!A-Za-z0-9._+-]*)
+            echo "unsafe kernel release: $release" >&2
+            exit 1
+          ;; esac
+
+          # 模块用内核自己的 modules_install 装到暂存目录，再原样打包；
+          # 压缩、签名都保持内核配置决定的形态，不在这里改内核的行为。
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          make -C "$kernel" O="$out" ARCH=arm64 LOCALVERSION="$localversion" \
+            INSTALL_MOD_PATH="$stage/usr" INSTALL_MOD_STRIP=1 modules_install
+          tree=$stage/usr/lib/modules/$release
+          test -d "$tree"
+          rm -f "$tree/build" "$tree/source"
+          /usr/sbin/depmod -b "$stage/usr" "$release"
+
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          (cd "$stage" && find usr/lib/modules -type f -print0 |
+            LC_ALL=C sort -z | xargs -0 sha256sum) >"$dest/modules.manifest"
+          tar -C "$stage" --sort=name --mtime='@0' --owner=0 --group=0 \
+            --numeric-owner -cf "$dest/modules.tar" usr/lib/modules
+          printf '%s\n' "$release" >"$dest/kernel.release"
+          printf '%s\n' "$(git -C "$kernel" rev-parse HEAD)" >"$dest/kernel.commit"
+          chmod 0644 "$dest/modules.tar" "$dest/modules.manifest" \
+            "$dest/kernel.release" "$dest/kernel.commit"
+          (cd "$dest" && sha256sum modules.tar modules.manifest \
+            kernel.release kernel.commit >SHA256SUMS)
+          printf 'kernel release: %s\n' "$release"
+          printf 'modules: %s\n' "$(grep -c '\.ko' "$dest/modules.manifest")"
+      - name: Record the build identity
         run: |
           set -euo pipefail
-          out=$GITHUB_WORKSPACE/project/out/kernel
-          modules=$GITHUB_WORKSPACE/project/out/kernel-modules
+          out=$GITHUB_WORKSPACE/out/kernel
           python3 - "$GITHUB_WORKSPACE" <<'PY'
-          import hashlib, json, os, re, subprocess, sys
+          import hashlib, json, re, subprocess, sys
           from pathlib import Path
 
           workspace = Path(sys.argv[1])
           kernel = workspace / 'kernel-ark'
-          project = workspace / 'project'
-          out = project / 'out/kernel'
-          modules = project / 'out/kernel-modules'
+          out = workspace / 'out/kernel'
+          modules = workspace / 'out/kernel-modules'
 
           def sha(path):
               return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+          def tool(*command):
+              return subprocess.check_output(command, text=True).splitlines()[0].strip()
 
           commit = subprocess.check_output(
               ['git', '-C', str(kernel), 'rev-parse', 'HEAD'], text=True).strip()
           if not re.fullmatch(r'[0-9a-f]{40}', commit):
               raise SystemExit('the kernel commit is not a full SHA')
-          lock = json.loads((project / 'kernel/source.json').read_text())
-          fragments = {path: sha(project / path) for path in lock['config_fragments']}
-          fragments['kernel-ark/.github/kernel-ci.config'] = sha(
-              kernel / '.github/kernel-ci.config')
           module_files = ('modules.tar', 'modules.manifest',
                           'kernel.release', 'kernel.commit')
           info = {
@@ -186,11 +188,12 @@ jobs:
               'source_date_epoch': int(subprocess.check_output(
                   ['git', '-C', str(kernel), 'show', '-s', '--format=%ct', 'HEAD'],
                   text=True).strip()),
-              'config_base': 'kernel-ark:redhat/configs:fedora:aarch64',
+              'config_base': 'kernel-ark redhat/configs fedora aarch64',
+              'kernel_release': (modules / 'kernel.release').read_text().strip(),
               'config_sha256': sha(out / '.config'),
-              'fragments': fragments,
-              'compiler_version': subprocess.check_output(
-                  ['gcc', '--version'], text=True).splitlines()[0],
+              'compiler_version': tool('gcc', '--version'),
+              'rustc_version': tool('rustc', '--version'),
+              'bindgen_version': tool('bindgen', '--version'),
               'prepared_modules': {
                   'directory': 'kernel-modules',
                   'files': {name: sha(modules / name) for name in module_files},
@@ -200,21 +203,11 @@ jobs:
           PY
 
           files=(arch/arm64/boot/Image .config vmlinux System.map build-info.json)
-          if [ -f "$out/arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dtb" ]; then
-            files+=(arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dtb)
+          dtb=arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dtb
+          if [ -f "$out/$dtb" ]; then
+            files+=("$dtb")
           fi
           (cd "$out" && sha256sum "${files[@]}" >SHA256SUMS)
-          (cd "$modules" && sha256sum modules.tar modules.manifest \
-            kernel.release kernel.commit >SHA256SUMS)
-      - name: Report
-        run: |
-          set -euo pipefail
-          printf 'kernel release: %s\n' \
-            "$(cat project/out/kernel-modules/kernel.release)"
-          printf 'modules: %s\n' \
-            "$(grep -c '\.ko$' project/out/kernel-modules/modules.manifest)"
-          du -sh project/out/kernel project/out/kernel-modules
-          df -h /
       - name: Preserve the failed configuration
         if: failure()
         uses: actions/upload-artifact@v4
@@ -222,22 +215,31 @@ jobs:
           name: liuqin-config-failure-${{ github.sha }}
           if-no-files-found: ignore
           include-hidden-files: true
-          path: project/out/kernel/.config
+          path: out/kernel/.config
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          # 目录名必须等于 build-info.json 的 commit，集成仓的
-          # kernel-artifact.sh 靠这个对上产物。
+          # 目录名等于 build-info.json 里的 commit；集成仓下载后按
+          # liuqin-kernel-<commit> 找到它。
           name: liuqin-kernel-${{ github.sha }}
           if-no-files-found: error
           include-hidden-files: true
           path: |
-            project/out/kernel/arch/arm64/boot/Image
-            project/out/kernel/arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dtb
-            project/out/kernel/.config
-            project/out/kernel/vmlinux
-            project/out/kernel/System.map
-            project/out/kernel/build-info.json
-            project/out/kernel/SHA256SUMS
-            project/out/kernel-modules/
+            out/kernel/arch/arm64/boot/Image
+            out/kernel/arch/arm64/boot/dts/qcom/sm8475-xiaomi-liuqin.dtb
+            out/kernel/.config
+            out/kernel/vmlinux
+            out/kernel/System.map
+            out/kernel/build-info.json
+            out/kernel/SHA256SUMS
+            out/kernel-modules/
           retention-days: 14
+      - name: Report
+        run: |
+          set -euo pipefail
+          printf 'kernel release: %s\n' \
+            "$(cat out/kernel-modules/kernel.release)"
+          printf 'modules: %s\n' \
+            "$(grep -c '\.ko' out/kernel-modules/modules.manifest)"
+          du -sh out/kernel out/kernel-modules
+          df -h /
