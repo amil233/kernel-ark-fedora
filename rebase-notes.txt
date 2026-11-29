@@ -90,9 +90,9 @@ the drivers in that plan are applied on top, one logical commit each.
    enable is not needed on this device.  The Fedora base has about 5300
    modules; after the trim it has about 1700, which is what the old device
    kernel looked like.  Fedora's built-in (=y) drivers are not touched, and a
-   keep list covers virtual/storage/networking drivers a Fedora user space
-   uses plus Qualcomm/SM8450 blocks (including new names that did not exist
-   when the reference config was made).
+   keep list covers virtual/storage/networking drivers and zram swap that a
+   Fedora user space uses, plus Qualcomm/SM8450 blocks (including new names
+   that did not exist when the reference config was made).
 
    The trim is not a fragment merged by hand: each entry is a normal file in
    the last config layer, so build_configs.sh applies it together with the

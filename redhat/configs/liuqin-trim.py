@@ -36,10 +36,12 @@ import re
 
 # Drivers a Fedora user space is expected to use even though the reference
 # kernel may not have enabled them: container/virtual networking, USB gadget
-# and serial, HIDRAW/uinput, USB audio, device-mapper targets and software RAID.
+# and serial, HIDRAW/uinput, USB audio, device-mapper targets, software RAID
+# and zram (Fedora's root uses it as swap).
 USERSPACE_KEEP = {
     'IPVLAN', 'VXLAN', 'DUMMY', 'IFB', 'BONDING', 'NET_TEAM', 'OPENVSWITCH',
-    'MACVLAN', 'WIREGUARD', 'TUN', 'VETH', 'HIDRAW', 'UINPUT', 'USB_HIDDEV',
+    'MACVLAN', 'WIREGUARD', 'TUN', 'VETH', 'ZRAM',
+    'HIDRAW', 'UINPUT', 'USB_HIDDEV',
     'SND_USB_AUDIO', 'USB_GADGET', 'USB_CONFIGFS', 'USB_CONFIGFS_NCM',
     'USB_CONFIGFS_ECM', 'USB_CONFIGFS_F_FS', 'USB_F_FS', 'USB_LIBCOMPOSITE',
     'USB_DWC3', 'USB_DWC3_QCOM', 'USB_STORAGE', 'USB_UAS', 'USB_SERIAL',
