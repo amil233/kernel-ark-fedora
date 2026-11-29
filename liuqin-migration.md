@@ -302,7 +302,10 @@ The four speaker amplifiers are CS35L41s on I2C.  Fedora's generic layer
 turns `SND_SOC_CS35L41_I2C` off for aarch64 (only the x86 laptops enable it),
 so porting E11/E12 without a config file left the codec unbuilt and the
 speakers silent.  The override turns it back on as a module; the old fragment
-had it `=y` because that root carried no module tree.
+had it `=y` because that root carried no module tree.  Being a module also
+means it has to import the `FW_CS_DSP` namespace: the calibration code calls
+`cs_dsp_get_ctl()` and the coefficient helpers directly, and a built-in object
+never needed the declaration.
 
 ## Series F - camera (optional, not boot-critical)
 

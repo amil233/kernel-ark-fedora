@@ -1710,3 +1710,4 @@ EXPORT_GPL_DEV_PM_OPS(cs35l41_pm_ops) = {
 MODULE_DESCRIPTION("ASoC CS35L41 driver");
 MODULE_AUTHOR("David Rhodes, Cirrus Logic Inc, <david.rhodes@cirrus.com>");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("FW_CS_DSP");
