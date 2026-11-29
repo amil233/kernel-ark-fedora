@@ -22,7 +22,7 @@ The snapshot commit d4721a221796 has exactly that tree:
 
   git diff --stat 501d0fa87431 d4721a221796    # must be empty
 
-Our changes on top (17 files at the time of writing, including this one)
+Our changes on top (19 files at the time of writing, including this one)
 ------------------------------------------------------------------------
 
 1. CI and repository plumbing
@@ -70,6 +70,36 @@ Our changes on top (17 files at the time of writing, including this one)
    Everything else stays at Fedora's setting: display, Wi-Fi, Bluetooth,
    audio, touch, sensors and GPU remain modules loaded from the root.
 
+4. Device module trim
+
+   redhat/configs/liuqin-trim.config   generated list of "# CONFIG_X is not set"
+   redhat/configs/liuqin-trim.py       the generator
+
+   Rule: a driver module that the known-good mainline liuqin kernel does not
+   enable is not needed on this device.  The Fedora base has about 5300
+   modules; after the trim it has about 1700, which is what the old device
+   kernel looked like.  Fedora's built-in (=y) drivers are not touched, and a
+   keep list covers virtual/storage/networking drivers a Fedora user space
+   uses plus Qualcomm/SM8450 blocks (including new names that did not exist
+   when the reference config was made).
+
+   Regenerate after a base change:
+
+     # produce the current Fedora aarch64 config
+     cd redhat/configs
+     ARCH_MACH=aarch64 RHJOBS=4 ENABLE_WERROR= ./build_configs.sh kernel fedora
+     cd ../..
+
+     python3 redhat/configs/liuqin-trim.py \
+       --fedora-config redhat/configs/kernel-aarch64-fedora.config \
+       --reference /path/to/known-good-liuqin/.config \
+       --output redhat/configs/liuqin-trim.config
+
+     rm -f redhat/configs/kernel-*.config
+
+   The workflow merges the fragment with merge_config.sh before olddefconfig.
+
+
 Deliberately not carried
 ------------------------
 
@@ -109,7 +139,9 @@ Rebase checklist
       ARCH_MACH=aarch64 RHJOBS=4 ENABLE_WERROR= ./build_configs.sh kernel fedora
       grep -E '^CONFIG_SCSI_UFSHCD=|^CONFIG_RPMB=' kernel-aarch64-fedora.config
 
-    If Fedora changes RPMB or the UFS stack, adjust the override.
+    If Fedora changes RPMB or the UFS stack, adjust the override.  Also
+    regenerate liuqin-trim.config (see item 4 above) and check that the
+    module count is still around 1700 rather than the full Fedora set.
  5. Compare the delta with the file list above:
 
       git diff --stat <new base> HEAD
