@@ -9,6 +9,24 @@ merges and fixups that no longer describe the tree.  What is ported is the
 *content* delta against v7.3, split again into logical units that can be
 reviewed on their own and applied to the new tree in order.
 
+## Status
+
+Applied on `liuqin-fedora` on top of the config-layer commit, in this order:
+
+- Series A/B/C/D/E/F as below, with the combinations noted in each section.
+- Four items turned out to be already in 7.3.6 and are not repeated: the two
+  clock fixes, the iris power-off order and the DPU disable order (B7).
+- A19 was not applied: the Fedora tree already carries SM8475 Gen3x1 PCIe0
+  support, and the device fork's delta is WCN6855 tuning of the shared
+  SM8550 tables; it is left as an investigation.
+- The GPU clock controller was missing from Fedora's arm64 config
+  (`SM_GPUCC_8450 is not set`), so the Adreno device could not get its
+  clocks.  Enabling `SM_GPUCC_8450` and `SM_VIDEOCC_8450` is its own commit.
+
+The remaining work after this series: the A19 investigation, folding the
+panel driver onto the upstream NT36532 driver, and the integration-tree
+changes listed at the end of this file.
+
 ## Sources and sizes
 
     linux-sm8450-liuqin liuqin-7.3 vs v7.3   176 files, +58432 / -313
@@ -145,24 +163,20 @@ caps UFS at `=m`, which the stage-1 initramfs cannot load.
 | A13 | `usb: typec: ucsi: stop hammering PPM_RESET` | `ucsi.c` | - |
 | A14 | `usb: typec: ucsi: glink: keep failed registrations unregistered` | `ucsi_glink.c` | - |
 | A15 | `usb: dwc3: allow userspace control of the role switch` | `drd.c` | - |
-| A16 | `phy: qcom: qmp-combo: add the SM8475 USB3/DP tables` | `phy-qcom-qmp-combo.c`, `phy-qcom-qmp-common.h` | - |
-| A17 | `phy: qcom: qmp-combo: power up the USB PCS in usb_power_on` | `phy-qcom-qmp-combo.c` | - |
-| A18 | `phy: qcom: qmp-combo: return DP PLL setup failures` | `phy-qcom-qmp-combo.c` | - |
+| A16 | `phy: qcom: qmp-combo: bring the DP PHY up before AUX works` | `phy-qcom-qmp-combo.c`, `phy-qcom-qmp-common.h` | - |
 | A19 | `phy: qcom: qmp-pcie: investigate the WCN6855 link on PCIe0` | `phy-qcom-qmp-pcie.c` (only if a fix is needed) | - |
 | A20 | `phy: qcom: add the I2C eUSB2 repeater` | `phy-qcom-i2c-eusb2-repeater.c`, `Kconfig`, `Makefile`, `nxp,ptn3222.yaml` | `PHY_QCOM_I2C_EUSB2_REPEATER=m` |
 | A21 | `power: reset: qcom-pon: warm PS_HOLD reset for bootloader/recovery` | `qcom-pon.c` | - |
 | A22 | `power: reset: msm-poweroff: write the restart reason to IMEM` | `msm-poweroff.c` | - |
-| A23 | `power: supply: qcom_battmgr: match the liuqin identity` | `qcom_battmgr.c` | - |
-| A24 | `power: supply: qcom_battmgr: accept the stock cooling levels` | `qcom_battmgr.c` | - |
-| A25 | `power: supply: qcom_battmgr: expose the charger authentication` | `qcom_battmgr.c` | - |
-| A26 | `power: supply: qcom_battmgr: do not wake on charger updates` | `qcom_battmgr.c` | - |
+| A23 | `power: supply: qcom_battmgr: support the liuqin battery and charger` | `qcom_battmgr.c` | - |
 | A27 | `of: platform: only probe reserved-memory carveouts there` | `of/platform.c` | - |
 | A28 | `net: rtnetlink: survive an unnamed parent device` | `net/core/rtnetlink.c` | - |
 | A29 | `Bluetooth: hci_qca: reset the IBS state on power off` | `hci_qca.c` | - |
 | A30 | `usb: typec: mux: fsa4480: trace the switch state` | `fsa4480.c` | - |
 
-A23-A26 are four hunks of one file and may be merged into one commit if the
-split proves too fiddly to apply.
+The four battmgr changes (identity, cooling levels, charger authentication,
+no wakeup source) are one commit: they are hunks of the same file with no
+boundary worth splitting in review.
 
 A19 is an investigation first.  Fedora already carries the SM8475 Gen3x1 PCIe0
 PHY (`9e953732c3ed`) and reverted the stable `skip_reset` change
@@ -186,23 +200,21 @@ already names (currently commented out) or add a dedicated config/quirk.
 | B6 | `drm/msm/dpu: size for four mixers and split per mixer` | `dpu_crtc.c`, `dpu_crtc.h`, `dpu_encoder_phys.h`, `dpu_hw_catalog.h`, `dpu_hw_mdss.h`, `dpu_plane.c`, `dpu_encoder.c` (part) | - |
 | B7 | *dropped*: the disable-order change is already in 7.3.6 | - | - |
 | B8 | `drm/msm/dpu: restore the core clock OPP vote on resume` | `dpu_kms.c` | - |
-| B9 | `drm/msm/dsi: move DSC slices per packet into the DSI device` | `dsi_host.c` (part), `include/drm/drm_mipi_dsi.h` | - |
-| B10 | `drm/msm/dsi: fix the tx buffer leak and balance runtime PM` | `dsi_host.c` (part) | - |
+| B9 | `drm/msm/dsi: describe DSC slices per packet and fix the tx buffer lifetime` | `dsi_host.c`, `include/drm/drm_mipi_dsi.h` | - |
 | B11 | `drm/msm/dsi: fix the 7nm PHY init in bonded mode` | `dsi_phy_7nm.c`, `dsi_phy.h` | - |
 | B12 | `drm/msm/dp: bring the PHY up before AUX and retry DPCD` | `dp_aux.c`, `dp_ctrl.c`, `dp_ctrl.h`, `dp_display.c` | - |
-| B13 | `drm/panel: nt36532: backport upstream and add the liuqin panel` | upstream `panel-novatek-nt36532.c` (`47b823940e38`), `panel/Kconfig`, `panel/Makefile` | `DRM_PANEL_NOVATEK_NT36532=m` |
+| B13 | `drm/panel: add the Novatek NT36532 driver for the liuqin panel` | `panel-novatek-nt36532.c`, `panel/Kconfig`, `panel/Makefile` | `DRM_PANEL_NOVATEK_NT36532=m` |
 | B14 | `backlight: ktz8866: drive the two-chip backlight pair` | `ktz8866.c` | `BACKLIGHT_KTZ8866=m` |
 
 B6 and B7 touch `dpu_encoder.c`.  B7 is already in 7.3.6, so B6 applies the
 rest of that file's patch: the channel/mixer array sizes and the reset-mixers
 arrays.
 
-B13: mainline merged a much smaller NT36532 driver in 7.4 (`47b823940e38`,
-`csot,ppc100hb1-1` only).  Backport that and add liuqin's panel info
-(Tianma `m81_36_02_0a`, CSOT `pipa`) to its `panel_info` table instead of the
-device fork's 1281-line copy with `desc_sel`/`force_fps` module parameters and
-bring-up debugfs.  The 7.4 driver uses `linux/device-id/of.h`; either
-backport that header or use `<linux/of.h>` for 7.3.6.
+B13 is the device-tested driver for now.  Mainline merged a smaller NT36532
+driver in 7.4 (`47b823940e38`, `csot,ppc100hb1-1` only) which cannot drive
+this panel, so the follow-up is to fold the liuqin panel descriptions onto
+that driver; carrying the working one first keeps the display alive while
+that is validated.
 
 ## Series C - input
 
