@@ -1,0 +1,21 @@
+liuqin (Xiaomi Pad 6 Pro) boot requirements
+==========================================
+
+Fedora builds the SM8450 storage path as modules.  The stage-1 initramfs that
+mounts the persistent root carries no modules and no modprobe, so the pieces
+UFS needs to probe have to be built in:
+
+  SCSI_UFSHCD, SCSI_UFSHCD_PLATFORM, SCSI_UFS_QCOM
+  PHY_QCOM_QMP, PHY_QCOM_QMP_UFS
+  SM_GCC_8450                     clocks for the UFS controller and PHY
+  INTERCONNECT_QCOM_SM8450        the icc paths in the UFS node
+  PINCTRL_SM8450                  the UFS reset GPIO
+
+Everything else stays at Fedora's own setting.  In particular the display,
+Wi-Fi, Bluetooth, audio, touch and GPU drivers remain modules: the persistent
+root has a matching module tree, so they load after switch_root.
+
+The older mainline/Ubuntu firstboot fragment is deliberately not carried over.
+It built almost everything in because that image had no module tree at all,
+and it also carried Ubuntu/GNOME-only options (overlayfs, squashfs, snap,
+AppArmor) that the Fedora line does not use.
