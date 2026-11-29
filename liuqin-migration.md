@@ -30,6 +30,10 @@ Applied on `liuqin-fedora` on top of the config-layer commit, in this order:
 - Two Cc:stable GPU fixes from mainline after 7.4-rc4 are carried while
   waiting for 7.3.7: the GMU shutdown idle check (`575c09d24b6b`) and the
   devfreq idle-time stamp (`393dc23e4104`).
+- The first green build exposed two configuration gaps that the layered
+  config had hidden: Fedora's aarch64 layers leave the CS35L41 codec off
+  (the speakers would never probe) and the module trim dropped zram (no
+  swap on the Fedora root).  Both are fixed by their own config commits.
 
 A19 is resolved by the DTS PHY compatible, and the panel driver is folded
 onto the upstream NT36532 driver (see B13).  What remains is the integration

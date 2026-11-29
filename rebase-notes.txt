@@ -66,6 +66,10 @@ the drivers in that plan are applied on top, one logical commit each.
      INTERCONNECT_QCOM_SM8450                           =y
      PINCTRL_SM8450                                     =y
      RPMB                                               not set
+     SND_SOC_CS35L41_I2C                                =m
+       the four speaker amplifiers on I2C; Fedora leaves it off
+     ZRAM                                               =m
+       Fedora's root uses zram-generator for swap
      README.liuqin                                      why
 
    Reason: Fedora builds the SM8450 storage path as modules, but the stage-1
