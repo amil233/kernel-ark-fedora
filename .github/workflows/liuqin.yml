@@ -44,17 +44,23 @@ jobs:
       - name: Rust toolchain
         run: |
           set -euo pipefail
-          rustc --version
+          # 跑手上可能先命中 rustup 的 rustc（~/.cargo/bin），而 rust-src 来自
+          # 发行版包；固定用 /usr/bin/rustc，二者才对得上。
+          rustc_bin=/usr/bin/rustc
+          test -x "$rustc_bin" || rustc_bin=$(command -v rustc)
+          "$rustc_bin" --version
           bindgen --version
           pahole --version
           openssl version
-          # 发行版的 Rust 不带 rust-src；内核编 Rust 时要显式指到 core 源码。
-          rust_lib_src=/usr/src/rustc-$(rustc --version | cut -d' ' -f2)/library
+          rust_lib_src=/usr/src/rustc-$("$rustc_bin" --version | cut -d' ' -f2)/library
           test -d "$rust_lib_src/core/src" || {
-            echo "no Rust core sources at $rust_lib_src" >&2
+            echo "no Rust core sources at $rust_lib_src for $rustc_bin" >&2
             exit 1
           }
-          echo "RUST_LIB_SRC=$rust_lib_src" >>"$GITHUB_ENV"
+          {
+            echo "RUSTC_BIN=$rustc_bin"
+            echo "RUST_LIB_SRC=$rust_lib_src"
+          } >>"$GITHUB_ENV"
       - name: Cache the compiler
         uses: actions/cache@v4
         with:
@@ -78,10 +84,10 @@ jobs:
           cp kernel-aarch64-fedora.config "$out/.config"
           cd "$kernel"
           rm -f "$kernel/redhat/configs"/kernel-*.config
-          make -C "$kernel" O="$out" ARCH=arm64 olddefconfig
+          make -C "$kernel" O="$out" ARCH=arm64 RUSTC="$RUSTC_BIN" olddefconfig
           # 工具链不完整时 olddefconfig 会悄悄关掉 RUST；这个目标会把缺什么
           # 打到日志里，比只看到断言失败好查。
-          make -C "$kernel" O="$out" ARCH=arm64 rustavailable
+          make -C "$kernel" O="$out" ARCH=arm64 RUSTC="$RUSTC_BIN" rustavailable
 
           # Fedora 的选项和 custom-overrides 里的 liuqin 启动项都不能被悄悄关掉。
           for option in CONFIG_SECURITY_SELINUX=y CONFIG_ARM64_4K_PAGES=y \
@@ -119,7 +125,7 @@ jobs:
           make -C "$kernel" O="$out" ARCH=arm64 -j"$(nproc)" \
             KBUILD_BUILD_USER=liuqin KBUILD_BUILD_HOST=build KBUILD_BUILD_VERSION=1 \
             KBUILD_BUILD_TIMESTAMP="$(git -C "$kernel" show -s --format=%cI HEAD)" \
-            LOCALVERSION="$localversion" \
+            LOCALVERSION="$localversion" RUSTC="$RUSTC_BIN" \
             CC="ccache gcc" \
             KCFLAGS="-ffile-prefix-map=$kernel=/build/linux -ffile-prefix-map=$out=/build/kernel" \
             KAFLAGS="-ffile-prefix-map=$kernel=/build/linux -ffile-prefix-map=$out=/build/kernel" \
@@ -142,7 +148,8 @@ jobs:
           stage=$(mktemp -d)
           trap 'rm -rf "$stage"' EXIT
           make -C "$kernel" O="$out" ARCH=arm64 LOCALVERSION="$localversion" \
-            INSTALL_MOD_PATH="$stage/usr" INSTALL_MOD_STRIP=1 modules_install
+            RUSTC="$RUSTC_BIN" INSTALL_MOD_PATH="$stage/usr" \
+            INSTALL_MOD_STRIP=1 modules_install
           tree=$stage/usr/lib/modules/$release
           test -d "$tree"
           rm -f "$tree/build" "$tree/source"
