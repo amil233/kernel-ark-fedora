@@ -25,9 +25,6 @@ jobs:
     # Fedora 的 aarch64 配置带调试信息、BTF、Rust 和模块签名，构建量比设备
     # 内核大；ubuntu-26.04-arm 有 145 GB 磁盘，放得下完整构建和产物。
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 360
-    env:
-      CCACHE_MAXSIZE: 4G
     steps:
       - name: Check out kernel-ark
         uses: actions/checkout@v4
