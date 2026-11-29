@@ -239,6 +239,24 @@ bool tee_device_get(struct tee_device *teedev);
 void tee_device_put(struct tee_device *teedev);
 
 /**
+ * tee_device_get() - Increment the user count for a tee_device
+ * @teedev: Pointer to the tee_device
+ *
+ * If tee_device_unregister() has been called and the final user of @teedev
+ * has already released the device, this function will fail to prevent new users
+ * from accessing the device during the unregistration process.
+ *
+ * Returns: true if @teedev remains valid, otherwise false
+ */
+bool tee_device_get(struct tee_device *teedev);
+
+/**
+ * tee_device_put() - Decrease the user count for a tee_device
+ * @teedev: pointer to the tee_device
+ */
+void tee_device_put(struct tee_device *teedev);
+
+/**
  * tee_device_set_dev_groups() - Set device attribute groups
  * @teedev:	Device to register
  * @dev_groups: Attribute groups
