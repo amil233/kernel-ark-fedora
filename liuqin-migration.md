@@ -225,13 +225,15 @@ device's two panel descriptions, so there is one driver for both the upstream
 
 | # | commit | files | config |
 |---|---|---|---|
-| C1 | `input: touchscreen: add the Novatek NT36523 driver` | `nt36523/*`, `touchscreen/Kconfig`, `touchscreen/Makefile` | `TOUCHSCREEN_NT36523_SPI=m` |
+| C1 | `input: touchscreen: add the Novatek NT36523 driver` | `nt36523/*`, `touchscreen/Kconfig`, `touchscreen/Makefile` | `TOUCHSCREEN_NT36523_SPI=y` |
 | C2 | `HID: add the Nanosic WN8030 keyboard bridge` | `hid-nanosic.c`, `hid/Kconfig`, `hid/Makefile`, binding, selftest, `MAINTAINERS`, `vendor-prefixes.yaml` | `HID_NANOSIC=m` |
 | C3 | `misc: add the FPC1264 fingerprint control interface` | `fpc1264_spi_diag.c`, `misc/Kconfig`, `misc/Makefile`, binding, `vendor-prefixes.yaml` | `SENSORS_FPC1020_SPI=m` |
 
 The old fragments built these in because the Ubuntu root carried no module
-tree.  The Fedora root has one, so modules are correct here; the keyboard
-bridge is loaded before the desktop starts.
+tree.  The Fedora root has one, so these are modules except the touch
+driver: it reads saved_command_line to pick the firmware for the fitted
+panel module, and that symbol is not exported to modules.  The old tree
+built it in for the same reason, and the touch firmware is in the initramfs.
 
 ## Series D - TEE / QSEECOM
 
