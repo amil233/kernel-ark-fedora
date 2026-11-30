@@ -1365,7 +1365,8 @@ static int audioreach_pcm_set_media_format(struct q6apm_graph *graph,
 	media_cfg->endianness = PCM_LITTLE_ENDIAN;
 	media_cfg->interleaved = module->interleave_type;
 	media_cfg->num_channels = mcfg->num_channels;
-	media_cfg->q_factor = mcfg->bit_width - 1;
+	/* SPF post-processing uses unpacked Q27 for 24-bit playback. */
+	media_cfg->q_factor = mcfg->bit_width == 24 ? 27 : mcfg->bit_width - 1;
 	/*
 	 * bit_width is the number of valid bits in a sample, bits_per_sample
 	 * the size of the container it is stored in. S24_LE keeps 24 valid
