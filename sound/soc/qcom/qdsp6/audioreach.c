@@ -1135,19 +1135,6 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	if (IS_ERR(pkt))
 		return PTR_ERR(pkt);
 
-	/*
-	 * Bring-up aid: the DSP answers a rejected PARAM_ID_TDM_INTF_CFG with
-	 * a bare -EINVAL, so print the tuple actually sent.  Demote to dev_dbg
-	 * once the speaker path is verified.
-	 */
-	dev_info(graph->apm->dev,
-		 "tdm: sink cfg: lpaif %u idx %u sync_src %u oe %u mask %#x slots %u width %u sync_mode %u invert %u delay %u lane %#x fmt %u\n",
-		 module->hw_interface_type, module->hw_interface_idx,
-		 module->sync_src, module->ctrl_data_out_enable, cfg->slot_mask,
-		 cfg->nslots_per_frame, cfg->slot_width, module->sync_mode,
-		 module->ctrl_invert_sync_pulse, module->ctrl_sync_data_delay,
-		 module->active_lane_mask, module->data_format);
-
 	p = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
 	intf_cfg = p;
 	param_data = &intf_cfg->param_data;
@@ -1155,22 +1142,27 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	param_data->param_id = PARAM_ID_TDM_INTF_CFG;
 	param_data->param_size = sizeof(intf_cfg->cfg);
 	/*
-	 * Every interface field comes from the module the topology parsed;
-	 * only the wire format the DAI was opened with is taken from cfg.
-	 * Hardcoding these is what made the DSP reject the configuration:
-	 * the graph is authored with intf idx 3, long-sync framing, an
-	 * inverted sync pulse and lane mask 1.
+	 * Fixed encoding of the legacy TDM sink (0x0700100e).  The board
+	 * topology is authored with the AUDIO_IF_SINK macros and its module
+	 * id is rewritten to this older module because this ADSP firmware has
+	 * no AUDIO_IF_SINK, and the two modules do not share the meaning of
+	 * the interface tokens: lpaif type, interface index, output enable,
+	 * sync mode, sync pulse polarity and lane mask are all encoded
+	 * differently.  Forwarding the tokens verbatim makes the DSP answer
+	 * APM_CMD_SET_CFG with status 1, which surfaces as a bare -EINVAL
+	 * from prepare().  Keep the legacy encoding; the wire format below is
+	 * still the negotiated one and the guard above pins it.
 	 */
-	intf_cfg->cfg.lpaif_type = module->hw_interface_type;
-	intf_cfg->cfg.intf_idx = (u16)module->hw_interface_idx;
-	intf_cfg->cfg.sync_src = module->sync_src;
-	intf_cfg->cfg.ctrl_data_out_enable = module->ctrl_data_out_enable;
+	intf_cfg->cfg.lpaif_type = 0;
+	intf_cfg->cfg.intf_idx = 2;
+	intf_cfg->cfg.sync_src = 1;
+	intf_cfg->cfg.ctrl_data_out_enable = 1;
 	intf_cfg->cfg.slot_mask = cfg->slot_mask;
 	intf_cfg->cfg.nslots_per_frame = (u16)cfg->nslots_per_frame;
 	intf_cfg->cfg.slot_width = (u16)cfg->slot_width;
-	intf_cfg->cfg.sync_mode = module->sync_mode;
-	intf_cfg->cfg.ctrl_invert_sync_pulse = module->ctrl_invert_sync_pulse;
-	intf_cfg->cfg.ctrl_sync_data_delay = module->ctrl_sync_data_delay;
+	intf_cfg->cfg.sync_mode = 0;
+	intf_cfg->cfg.ctrl_invert_sync_pulse = 0;
+	intf_cfg->cfg.ctrl_sync_data_delay = 1;
 
 	p += intf_sz;
 	hw_cfg = p;
@@ -1181,7 +1173,7 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	hw_cfg->mf.sample_rate = cfg->sample_rate;
 	hw_cfg->mf.bit_width = cfg->bit_width;
 	hw_cfg->mf.num_channels = cfg->num_channels;
-	hw_cfg->mf.data_format = module->data_format;
+	hw_cfg->mf.data_format = DATA_FORMAT_FIXED_POINT;
 
 	p += ep_sz;
 	fs_cfg = p;
@@ -1197,7 +1189,7 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	param_data->module_instance_id = module->instance_id;
 	param_data->param_id = PARAM_ID_TDM_LANE_CFG;
 	param_data->param_size = sizeof(lane_cfg->cfg);
-	lane_cfg->cfg.lane_mask = module->active_lane_mask;
+	lane_cfg->cfg.lane_mask = 2;
 
 	p += lane_sz;
 	clk_cfg = p;
@@ -1206,6 +1198,21 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	param_data->param_id = PARAM_ID_HW_INTF_CLK_CFG;
 	param_data->param_size = sizeof(clk_cfg->cfg);
 	clk_cfg->cfg.clock_attri = 4;
+
+	/*
+	 * Bring-up aid: a rejected packet only yields a bare -EINVAL, so print
+	 * the interface tuple actually put on the wire.  Demote to dev_dbg once
+	 * the speaker path is verified.
+	 */
+	dev_info(graph->apm->dev,
+		 "tdm: sink cfg: lpaif %u idx %u sync_src %u oe %u mask %#x slots %u width %u sync_mode %u invert %u delay %u lane %#x fmt %u\n",
+		 intf_cfg->cfg.lpaif_type, intf_cfg->cfg.intf_idx,
+		 intf_cfg->cfg.sync_src, intf_cfg->cfg.ctrl_data_out_enable,
+		 intf_cfg->cfg.slot_mask, intf_cfg->cfg.nslots_per_frame,
+		 intf_cfg->cfg.slot_width, intf_cfg->cfg.sync_mode,
+		 intf_cfg->cfg.ctrl_invert_sync_pulse,
+		 intf_cfg->cfg.ctrl_sync_data_delay, lane_cfg->cfg.lane_mask,
+		 hw_cfg->mf.data_format);
 
 	rc = q6apm_send_cmd_sync(graph->apm, pkt, 0);
 	kfree(pkt);
