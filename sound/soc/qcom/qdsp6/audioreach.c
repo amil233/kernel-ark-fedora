@@ -1135,6 +1135,19 @@ static int audioreach_tdm_set_media_format(struct q6apm_graph *graph,
 	if (IS_ERR(pkt))
 		return PTR_ERR(pkt);
 
+	/*
+	 * Bring-up aid: the DSP answers a rejected PARAM_ID_TDM_INTF_CFG with
+	 * a bare -EINVAL, so print the tuple actually sent.  Demote to dev_dbg
+	 * once the speaker path is verified.
+	 */
+	dev_info(graph->apm->dev,
+		 "tdm: sink cfg: lpaif %u idx %u sync_src %u oe %u mask %#x slots %u width %u sync_mode %u invert %u delay %u lane %#x fmt %u\n",
+		 module->hw_interface_type, module->hw_interface_idx,
+		 module->sync_src, module->ctrl_data_out_enable, cfg->slot_mask,
+		 cfg->nslots_per_frame, cfg->slot_width, module->sync_mode,
+		 module->ctrl_invert_sync_pulse, module->ctrl_sync_data_delay,
+		 module->active_lane_mask, module->data_format);
+
 	p = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
 	intf_cfg = p;
 	param_data = &intf_cfg->param_data;
