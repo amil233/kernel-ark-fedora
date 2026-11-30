@@ -106,6 +106,7 @@ jobs:
                         CONFIG_PHY_QCOM_I2C_EUSB2_REPEATER=y CONFIG_TYPEC=y \
                         CONFIG_USB_GADGET=y CONFIG_USB_CONFIGFS=y \
                         CONFIG_USB_DWC3=y CONFIG_USB_DWC3_QCOM=y \
+                        CONFIG_USB_DWC3_DUAL_ROLE=y CONFIG_DEBUG_FS=y \
                         CONFIG_FONTS=y CONFIG_FONT_8x16=y \
                         CONFIG_FONT_TER16x32=y \
                         CONFIG_SM_GCC_8450=y CONFIG_INTERCONNECT_QCOM_SM8450=y \
